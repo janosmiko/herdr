@@ -1098,6 +1098,9 @@ impl App {
             Method::WorkspaceMoveBlock(params) => {
                 return self.handle_workspace_move_block(request.id, params);
             }
+            Method::WorkspaceSetGroup(params) => {
+                return self.handle_workspace_set_group(request.id, params);
+            }
             Method::WorkspaceReportMetadata(params) => {
                 return self.handle_workspace_report_metadata(request.id, params);
             }
