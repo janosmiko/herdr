@@ -12,6 +12,7 @@ fn tab_overflow_controls_scroll_the_client_owned_tab_bar() {
         zoomed: false,
         focused: false,
         agent_status: AgentStatus::Idle,
+        command_status: None,
     }));
     let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
     state.set_snapshot(Box::new(snapshot));
@@ -71,6 +72,7 @@ fn focused_last_overflow_tab_shows_its_full_label() {
             zoomed: false,
             focused: index == 7,
             agent_status: AgentStatus::Idle,
+            command_status: None,
         })
         .collect();
     let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
@@ -540,6 +542,7 @@ fn working_background_tab_spins_in_its_status_color_while_the_spinner_ticks() {
         zoomed: false,
         focused: false,
         agent_status: AgentStatus::Working,
+        command_status: None,
     });
     let config = ClientShellConfig::from_config(&Config::default());
     let working_color = super::status_color(AgentStatus::Working, &config.palette);
@@ -577,4 +580,94 @@ fn working_background_tab_spins_in_its_status_color_while_the_spinner_ticks() {
         !state.tick_tab_spinner(epoch + super::render::TAB_SPINNER_INTERVAL * 2),
         "no repaint once nothing visible is working"
     );
+}
+
+#[test]
+fn background_tab_shows_done_after_its_agent_finishes() {
+    let background_agent = |status, state_change_seq| ClientShellAgent {
+        pane_id: "pane_2".into(),
+        workspace_id: "ws_1".into(),
+        tab_id: "tab_2".into(),
+        name: Some("claude".into()),
+        display_agent: None,
+        agent: Some("claude".into()),
+        title: None,
+        terminal_title: None,
+        terminal_title_stripped: None,
+        agent_status: status,
+        state_change_seq,
+        state_labels: Vec::new(),
+        tokens: Vec::new(),
+        focused: false,
+    };
+    let mut projected = snapshot();
+    projected.tabs.push(ClientShellTab {
+        tab_id: "tab_2".into(),
+        workspace_id: "ws_1".into(),
+        number: 2,
+        label: "beta".into(),
+        custom_label: true,
+        zoomed: false,
+        focused: false,
+        agent_status: AgentStatus::Working,
+        command_status: None,
+    });
+    projected.agents = vec![background_agent(AgentStatus::Working, 2)];
+    let config = ClientShellConfig::from_config(&Config::default());
+    let done_icon = super::status_icon(AgentStatus::Done, config.status_indicators);
+    let mut state = ClientShellState::new(config);
+    state.set_snapshot(Box::new(projected.clone()));
+    state.set_pane_surface(surface());
+    state.compose(106, 20).expect("working frame");
+
+    projected.tabs[1].agent_status = AgentStatus::Idle;
+    projected.agents = vec![background_agent(AgentStatus::Idle, 3)];
+    state.set_snapshot(Box::new(projected));
+    state.set_pane_surface(surface());
+    let frame = state.compose(106, 20).expect("done frame");
+
+    let tab = state.snapshot.as_deref().expect("snapshot").tabs[1].clone();
+    assert_eq!(tab.agent_status, AgentStatus::Done);
+    let rect = state
+        .hits
+        .tabs
+        .iter()
+        .find(|(_, tab_id)| tab_id == "tab_2")
+        .expect("done tab hit")
+        .0;
+    let separator = super::render::TAB_SEPARATOR;
+    cell_symbol_position(
+        &frame,
+        rect,
+        &format!("2{separator}{done_icon}{separator}beta"),
+    );
+}
+
+#[test]
+fn running_command_tab_repaints_for_its_blink() {
+    let mut projected = snapshot();
+    projected.tabs.push(ClientShellTab {
+        tab_id: "tab_2".into(),
+        workspace_id: "ws_1".into(),
+        number: 2,
+        label: "beta".into(),
+        custom_label: true,
+        zoomed: false,
+        focused: false,
+        agent_status: AgentStatus::Unknown,
+        command_status: Some(crate::protocol::ClientShellCommandStatus::Running),
+    });
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    state.set_snapshot(Box::new(projected.clone()));
+    let epoch = state.tab_spinner_epoch;
+    let phase = super::render::TAB_SPINNER_INTERVAL * super::render::TAB_BLINK_FRAMES as u32;
+    assert!(
+        !state.tick_tab_spinner(epoch + super::render::TAB_SPINNER_INTERVAL),
+        "no repaint while the blink phase holds"
+    );
+    assert!(state.tick_tab_spinner(epoch + phase));
+
+    projected.tabs[1].command_status = Some(crate::protocol::ClientShellCommandStatus::Done);
+    state.set_snapshot(Box::new(projected));
+    assert!(!state.tick_tab_spinner(epoch + phase * 2));
 }

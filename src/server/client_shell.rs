@@ -109,6 +109,7 @@ pub(super) fn snapshot_with_completions(
         )
         .map(|(tab, state)| {
             let tab_id = tab.tab_id;
+            let command_status = tab_command_status(&snapshot.panes, &tab_id);
             protocol::ClientShellTab {
                 focused: focused_tab_id.as_deref() == Some(tab_id.as_str()),
                 tab_id,
@@ -118,6 +119,7 @@ pub(super) fn snapshot_with_completions(
                 custom_label: !state.is_auto_named(),
                 zoomed: state.zoomed,
                 agent_status: tab.agent_status,
+                command_status,
             }
         })
         .collect();
@@ -281,6 +283,28 @@ pub(super) struct RenderedPaneSurface {
 pub(super) enum SurfaceRenderDeferred {
     Synchronized,
     Changed,
+}
+
+/// Returns the most urgent `cmd_state` token among a tab's panes: failed, then running, then done.
+fn tab_command_status(
+    panes: &[crate::api::schema::PaneInfo],
+    tab_id: &str,
+) -> Option<protocol::ClientShellCommandStatus> {
+    use protocol::ClientShellCommandStatus as Status;
+    panes
+        .iter()
+        .filter(|pane| pane.tab_id == tab_id)
+        .filter_map(|pane| match pane.tokens.get("cmd_state")?.as_str() {
+            "running" => Some(Status::Running),
+            "done" => Some(Status::Done),
+            "failed" => Some(Status::Failed),
+            _ => None,
+        })
+        .max_by_key(|status| match status {
+            Status::Done => 0,
+            Status::Running => 1,
+            Status::Failed => 2,
+        })
 }
 
 pub(super) fn render_pane_surface(
@@ -628,6 +652,37 @@ fn split_hit_rect(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tab_command_status_prefers_failed_then_running_then_done() {
+        use protocol::ClientShellCommandStatus as Status;
+        let pane = |tab_id: &str, state: Option<&str>| {
+            let mut pane: crate::api::schema::PaneInfo =
+                serde_json::from_value(serde_json::json!({
+                    "pane_id": "p", "terminal_id": "term", "workspace_id": "w", "tab_id": tab_id, "focused": false,
+                    "agent_status": "unknown", "revision": 0,
+                }))
+                .expect("minimal pane info");
+            if let Some(state) = state {
+                pane.tokens.insert("cmd_state".into(), state.into());
+            }
+            pane
+        };
+        let panes = [
+            pane("t1", Some("done")),
+            pane("t1", Some("running")),
+            pane("t2", Some("done")),
+            pane("t2", Some("failed")),
+            pane("t3", None),
+            pane("t4", Some("bogus")),
+            pane("t5", Some("done")),
+        ];
+        assert_eq!(tab_command_status(&panes, "t1"), Some(Status::Running));
+        assert_eq!(tab_command_status(&panes, "t2"), Some(Status::Failed));
+        assert_eq!(tab_command_status(&panes, "t3"), None);
+        assert_eq!(tab_command_status(&panes, "t4"), None);
+        assert_eq!(tab_command_status(&panes, "t5"), Some(Status::Done));
+    }
 
     #[tokio::test(flavor = "current_thread")]
     async fn snapshot_metadata_skips_scroll_reads_and_preserves_public_session_data() {

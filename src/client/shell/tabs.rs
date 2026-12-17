@@ -29,9 +29,9 @@ pub(crate) fn render_tab_bar(
         .map(|(index, tab)| {
             // A disconnected server's statuses are cached, so they must not look live.
             let icon = (!stale)
-                .then(|| tab_status_icon(tab.agent_status, config.status_indicators, spinner_frame))
+                .then(|| tab_icon(tab, config.status_indicators, spinner_frame))
                 .flatten();
-            let (text, column) = tab_text(tab, index + 1, icon);
+            let (text, column) = tab_text(tab, index + 1, icon.map(|(glyph, _)| glyph));
             (text, column.zip(icon))
         })
         .collect::<Vec<_>>();
@@ -134,7 +134,7 @@ pub(crate) fn render_tab_bar(
             right_padding = padding.saturating_sub(left) as usize,
         );
         put_text(buffer, rect.x, rect.y, rect.width, &text, style);
-        if let Some((column, icon)) = icon_cell.filter(|_| !tab.focused) {
+        if let Some((column, (icon, status))) = icon_cell.filter(|_| !tab.focused) {
             let icon_x = rect.x.saturating_add(left).saturating_add(column as u16);
             if icon_x < rect.right() {
                 put_text(
@@ -143,7 +143,7 @@ pub(crate) fn render_tab_bar(
                     rect.y,
                     1,
                     icon,
-                    style.fg(status_color(tab.agent_status, palette)),
+                    style.fg(status_color(status, palette)),
                 );
             }
         }
@@ -411,6 +411,36 @@ fn tab_status_icon(
     }
 }
 
+/// The Nerd Font terminal glyph.
+pub(crate) const TAB_COMMAND_ICON: &str = "\u{f489}";
+/// Spinner frames per blink phase of the running command icon.
+pub(crate) const TAB_BLINK_FRAMES: usize = 5;
+
+/// Returns the tab's icon and the status that colors it: the agent's first, then the shell command's.
+fn tab_icon(
+    tab: &ClientShellTab,
+    style: crate::config::StatusIndicatorStyle,
+    spinner_frame: usize,
+) -> Option<(&'static str, crate::api::schema::AgentStatus)> {
+    use crate::api::schema::AgentStatus;
+    use crate::protocol::ClientShellCommandStatus as Command;
+    if let Some(icon) = tab_status_icon(tab.agent_status, style, spinner_frame) {
+        return Some((icon, tab.agent_status));
+    }
+    Some(match tab.command_status? {
+        Command::Running if (spinner_frame / TAB_BLINK_FRAMES).is_multiple_of(2) => {
+            (TAB_COMMAND_ICON, AgentStatus::Working)
+        }
+        // A blank keeps the tab width steady while the icon is off.
+        Command::Running => (" ", AgentStatus::Working),
+        Command::Done => (status_icon(AgentStatus::Done, style), AgentStatus::Done),
+        Command::Failed => (
+            status_icon(AgentStatus::Blocked, style),
+            AgentStatus::Blocked,
+        ),
+    })
+}
+
 /// The powerline soft divider, so it needs a Nerd Font.
 pub(crate) const TAB_SEPARATOR: &str = " \u{e0b1} ";
 
@@ -434,15 +464,17 @@ fn tab_text(tab: &ClientShellTab, position: usize, icon: Option<&str>) -> (Strin
     (text, icon)
 }
 
-fn focused_workspace_has_working_tab(snapshot: &ClientShellSnapshot) -> bool {
+fn focused_workspace_has_tab(
+    snapshot: &ClientShellSnapshot,
+    matches: impl Fn(&ClientShellTab) -> bool,
+) -> bool {
     snapshot.tabs.iter().any(|tab| {
-        tab.agent_status == crate::api::schema::AgentStatus::Working
-            && Some(tab.workspace_id.as_str()) == snapshot.focused_workspace_id.as_deref()
+        matches(tab) && Some(tab.workspace_id.as_str()) == snapshot.focused_workspace_id.as_deref()
     })
 }
 
 impl ClientShellState {
-    /// Advances the tab spinner and asks for a repaint only while a visible tab is working.
+    /// Advances the tab spinner and asks for a repaint only while a visible tab spins or blinks.
     pub(crate) fn tick_tab_spinner(&mut self, now: std::time::Instant) -> bool {
         let frame = (now
             .saturating_duration_since(self.tab_spinner_epoch)
@@ -451,12 +483,17 @@ impl ClientShellState {
         if frame == self.tab_spinner_frame {
             return false;
         }
+        let blink_flipped = frame / TAB_BLINK_FRAMES != self.tab_spinner_frame / TAB_BLINK_FRAMES;
         self.tab_spinner_frame = frame;
         !self.active_endpoint_stale()
-            && self
-                .snapshot
-                .as_deref()
-                .is_some_and(focused_workspace_has_working_tab)
+            && self.snapshot.as_deref().is_some_and(|snapshot| {
+                focused_workspace_has_tab(snapshot, |tab| {
+                    tab.agent_status == crate::api::schema::AgentStatus::Working
+                        || (blink_flipped
+                            && tab.command_status
+                                == Some(crate::protocol::ClientShellCommandStatus::Running))
+                })
+            })
     }
 
     pub(crate) fn active_endpoint_stale(&self) -> bool {
@@ -467,9 +504,13 @@ impl ClientShellState {
 
 #[cfg(test)]
 mod tests {
-    use super::{max_tab_scroll, tab_status_icon, tab_text, TAB_SEPARATOR, TAB_SPINNER_FRAMES};
+    use super::{
+        max_tab_scroll, tab_icon, tab_status_icon, tab_text, TAB_BLINK_FRAMES, TAB_COMMAND_ICON,
+        TAB_SEPARATOR, TAB_SPINNER_FRAMES,
+    };
     use crate::api::schema::AgentStatus;
     use crate::config::StatusIndicatorStyle;
+    use crate::protocol::ClientShellCommandStatus;
     use crate::protocol::ClientShellTab;
 
     fn tab(label: &str, custom_label: bool, agent_status: AgentStatus) -> ClientShellTab {
@@ -482,6 +523,7 @@ mod tests {
             zoomed: false,
             focused: false,
             agent_status,
+            command_status: None,
         }
     }
 
@@ -571,6 +613,78 @@ mod tests {
         assert_eq!(
             text_of(&zoomed, 1, StatusIndicatorStyle::Symbols, 0),
             (format!("1{TAB_SEPARATOR}✓{TAB_SEPARATOR}build Z"), Some(4)),
+        );
+    }
+
+    fn command_tab(command: ClientShellCommandStatus) -> ClientShellTab {
+        ClientShellTab {
+            command_status: Some(command),
+            ..tab("build", true, AgentStatus::Unknown)
+        }
+    }
+
+    #[test]
+    fn running_command_blinks_the_terminal_icon() {
+        let running = command_tab(ClientShellCommandStatus::Running);
+        for frame in 0..TAB_BLINK_FRAMES * 4 {
+            let icon = if (frame / TAB_BLINK_FRAMES).is_multiple_of(2) {
+                TAB_COMMAND_ICON
+            } else {
+                " "
+            };
+            assert_eq!(
+                tab_icon(&running, StatusIndicatorStyle::Symbols, frame),
+                Some((icon, AgentStatus::Working)),
+                "frame {frame}"
+            );
+        }
+    }
+
+    #[test]
+    fn finished_commands_show_done_or_failed() {
+        assert_eq!(
+            tab_icon(
+                &command_tab(ClientShellCommandStatus::Done),
+                StatusIndicatorStyle::Symbols,
+                0
+            ),
+            Some(("✓", AgentStatus::Done)),
+        );
+        assert_eq!(
+            tab_icon(
+                &command_tab(ClientShellCommandStatus::Failed),
+                StatusIndicatorStyle::Symbols,
+                0
+            ),
+            Some(("×", AgentStatus::Blocked)),
+        );
+    }
+
+    #[test]
+    fn agent_icon_wins_over_the_command_icon() {
+        let finished = ClientShellTab {
+            agent_status: AgentStatus::Done,
+            ..command_tab(ClientShellCommandStatus::Failed)
+        };
+        assert_eq!(
+            tab_icon(&finished, StatusIndicatorStyle::Symbols, 0),
+            Some(("✓", AgentStatus::Done)),
+        );
+        let idle = ClientShellTab {
+            agent_status: AgentStatus::Idle,
+            ..command_tab(ClientShellCommandStatus::Running)
+        };
+        assert_eq!(
+            tab_icon(&idle, StatusIndicatorStyle::Symbols, 0),
+            Some((TAB_COMMAND_ICON, AgentStatus::Working)),
+        );
+        assert_eq!(
+            tab_icon(
+                &tab("x", true, AgentStatus::Idle),
+                StatusIndicatorStyle::Symbols,
+                0
+            ),
+            None
         );
     }
 

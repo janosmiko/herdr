@@ -1052,6 +1052,19 @@ pub struct ClientShellTab {
     pub focused: bool,
     #[serde(deserialize_with = "deserialize_client_shell_agent_status")]
     pub agent_status: crate::api::schema::AgentStatus,
+    /// Defaults, so JSON snapshots from upstream herdr servers still decode. Not skipped when
+    /// empty, because the local bincode stream decodes fields by position.
+    #[serde(default)]
+    pub command_status: Option<ClientShellCommandStatus>,
+}
+
+/// The state of a pane's long shell command, from the herdr-cmd-status pane token `cmd_state`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ClientShellCommandStatus {
+    Running,
+    Done,
+    Failed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2840,6 +2853,7 @@ mod tests {
                 zoomed: false,
                 focused: true,
                 agent_status: crate::api::schema::AgentStatus::Idle,
+                command_status: None,
             }],
             panes: vec![ClientShellPane {
                 pane_id: "w1:p1".into(),
