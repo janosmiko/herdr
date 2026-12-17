@@ -12,6 +12,8 @@ pub(crate) fn render_tab_bar(
     tab_scroll: &mut usize,
     reveal_focused_tab: &mut bool,
     tab_drag_insert_index: Option<usize>,
+    spinner_frame: usize,
+    stale: bool,
     hits: &mut ShellHitMap,
 ) {
     let palette = &config.palette;
@@ -21,12 +23,20 @@ pub(crate) fn render_tab_bar(
         .iter()
         .filter(|tab| Some(tab.workspace_id.as_str()) == snapshot.focused_workspace_id.as_deref())
         .collect::<Vec<_>>();
-    let desired_widths = tabs
+    let texts = tabs
         .iter()
-        .map(|tab| {
-            let label = tab_label(tab);
-            display_width(&label).saturating_add(4).max(MIN_TAB_WIDTH)
+        .enumerate()
+        .map(|(index, tab)| {
+            // A disconnected server's statuses are cached, so they must not look live.
+            let icon = (!stale)
+                .then(|| tab_status_icon(tab.agent_status, config.status_indicators, spinner_frame))
+                .flatten();
+            tab_text(tab, index + 1, icon)
         })
+        .collect::<Vec<_>>();
+    let desired_widths = texts
+        .iter()
+        .map(|(text, _)| display_width(text).saturating_add(4).max(MIN_TAB_WIDTH))
         .collect::<Vec<_>>();
     let content = tab_bar_content_area(snapshot, area);
     let mouse_chrome = config.mouse_capture;
@@ -92,7 +102,7 @@ pub(crate) fn render_tab_bar(
     let mut first_visible = None;
     let mut last_visible = None;
     for (index, tab) in tabs.iter().enumerate().skip(*tab_scroll) {
-        let name = tab_label(tab);
+        let (name, icon_column) = &texts[index];
         let desired = desired_widths[index];
         let remaining = tab_right.saturating_sub(x);
         let width = desired.min(remaining);
@@ -114,7 +124,7 @@ pub(crate) fn render_tab_bar(
         } else {
             Style::default().fg(palette.overlay0).bg(palette.surface0)
         };
-        let padding = width.saturating_sub(display_width(&name));
+        let padding = width.saturating_sub(display_width(name));
         let left = padding / 2;
         let text = format!(
             "{empty:left$}{name}{empty:right_padding$}",
@@ -123,6 +133,19 @@ pub(crate) fn render_tab_bar(
             right_padding = padding.saturating_sub(left) as usize,
         );
         put_text(buffer, rect.x, rect.y, rect.width, &text, style);
+        if let Some(column) = icon_column.filter(|_| !tab.focused) {
+            let icon_x = rect.x.saturating_add(left).saturating_add(column as u16);
+            if icon_x < rect.right() {
+                put_text(
+                    buffer,
+                    icon_x,
+                    rect.y,
+                    1,
+                    &name[column..],
+                    style.fg(status_color(tab.agent_status, palette)),
+                );
+            }
+        }
         hits.tabs.push((rect, tab.tab_id.clone()));
         first_visible.get_or_insert(index);
         last_visible = Some(index);
@@ -371,17 +394,178 @@ fn max_tab_scroll(widths: &[u16], available: u16) -> usize {
     start
 }
 
-fn tab_label(tab: &ClientShellTab) -> String {
+pub(crate) const TAB_SPINNER_FRAMES: [&str; 8] = ["⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷"];
+pub(crate) const TAB_SPINNER_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
+
+fn tab_status_icon(
+    status: crate::api::schema::AgentStatus,
+    style: crate::config::StatusIndicatorStyle,
+    spinner_frame: usize,
+) -> Option<&'static str> {
+    use crate::api::schema::AgentStatus;
+    match status {
+        AgentStatus::Working => Some(TAB_SPINNER_FRAMES[spinner_frame % TAB_SPINNER_FRAMES.len()]),
+        AgentStatus::Blocked | AgentStatus::Done => Some(status_icon(status, style)),
+        AgentStatus::Idle | AgentStatus::Unknown => None,
+    }
+}
+
+/// Returns the tab's text and the column of its status icon within that text.
+fn tab_text(tab: &ClientShellTab, position: usize, icon: Option<&str>) -> (String, Option<usize>) {
+    let mut text = position.to_string();
+    let icon = icon.map(|icon| {
+        let column = text.len() + 1;
+        text.push(' ');
+        text.push_str(icon);
+        column
+    });
+    // Herdr names an unnamed tab after its position, which the text already starts with.
+    if tab.label != position.to_string() {
+        text.push(' ');
+        text.push_str(&tab.label);
+    }
     if tab.zoomed {
-        format!("{} Z", tab.label)
-    } else {
-        tab.label.clone()
+        text.push_str(" Z");
+    }
+    (text, icon)
+}
+
+fn focused_workspace_has_working_tab(snapshot: &ClientShellSnapshot) -> bool {
+    snapshot.tabs.iter().any(|tab| {
+        tab.agent_status == crate::api::schema::AgentStatus::Working
+            && Some(tab.workspace_id.as_str()) == snapshot.focused_workspace_id.as_deref()
+    })
+}
+
+impl ClientShellState {
+    /// Advances the tab spinner and asks for a repaint only while a visible tab is working.
+    pub(crate) fn tick_tab_spinner(&mut self, now: std::time::Instant) -> bool {
+        let frame = (now
+            .saturating_duration_since(self.tab_spinner_epoch)
+            .as_millis()
+            / TAB_SPINNER_INTERVAL.as_millis()) as usize;
+        if frame == self.tab_spinner_frame {
+            return false;
+        }
+        self.tab_spinner_frame = frame;
+        !self.active_endpoint_stale()
+            && self
+                .snapshot
+                .as_deref()
+                .is_some_and(focused_workspace_has_working_tab)
+    }
+
+    pub(crate) fn active_endpoint_stale(&self) -> bool {
+        self.endpoint_status(&self.active_endpoint_id)
+            .is_some_and(|status| status != ClientEndpointStatus::Online)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::max_tab_scroll;
+    use super::{max_tab_scroll, tab_status_icon, tab_text, TAB_SPINNER_FRAMES};
+    use crate::api::schema::AgentStatus;
+    use crate::config::StatusIndicatorStyle;
+    use crate::protocol::ClientShellTab;
+
+    fn tab(label: &str, custom_label: bool, agent_status: AgentStatus) -> ClientShellTab {
+        ClientShellTab {
+            tab_id: "tab_9".into(),
+            workspace_id: "ws_1".into(),
+            number: 9,
+            label: label.into(),
+            custom_label,
+            zoomed: false,
+            focused: false,
+            agent_status,
+        }
+    }
+
+    fn text_of(
+        tab: &ClientShellTab,
+        position: usize,
+        style: StatusIndicatorStyle,
+        spinner_frame: usize,
+    ) -> (String, Option<usize>) {
+        tab_text(
+            tab,
+            position,
+            tab_status_icon(tab.agent_status, style, spinner_frame),
+        )
+    }
+
+    #[test]
+    fn auto_named_tab_shows_only_its_position() {
+        let text = text_of(
+            &tab("2", false, AgentStatus::Idle),
+            2,
+            StatusIndicatorStyle::Symbols,
+            0,
+        );
+        assert_eq!(text, ("2".to_owned(), None));
+    }
+
+    #[test]
+    fn auto_named_tab_with_another_label_keeps_it() {
+        let text = text_of(
+            &tab("beta", false, AgentStatus::Idle),
+            2,
+            StatusIndicatorStyle::Symbols,
+            0,
+        );
+        assert_eq!(text, ("2 beta".to_owned(), None));
+    }
+
+    #[test]
+    fn named_tab_shows_position_then_name() {
+        let text = text_of(
+            &tab("build", true, AgentStatus::Unknown),
+            3,
+            StatusIndicatorStyle::Symbols,
+            0,
+        );
+        assert_eq!(text, ("3 build".to_owned(), None));
+    }
+
+    #[test]
+    fn working_tab_shows_the_spinner_frame_between_position_and_name() {
+        let working = tab("build", true, AgentStatus::Working);
+        for frame in 0..TAB_SPINNER_FRAMES.len() * 2 {
+            let glyph = TAB_SPINNER_FRAMES[frame % TAB_SPINNER_FRAMES.len()];
+            assert_eq!(
+                text_of(&working, 12, StatusIndicatorStyle::Symbols, frame),
+                (format!("12 {glyph} build"), Some(3)),
+            );
+        }
+    }
+
+    #[test]
+    fn finished_and_blocked_tabs_use_the_configured_status_icon() {
+        let done = tab("2", false, AgentStatus::Done);
+        assert_eq!(
+            text_of(&done, 2, StatusIndicatorStyle::Symbols, 0),
+            ("2 ✓".to_owned(), Some(2)),
+        );
+        assert_eq!(
+            text_of(&done, 2, StatusIndicatorStyle::Dots, 0),
+            ("2 ●".to_owned(), Some(2)),
+        );
+        let blocked = tab("x", true, AgentStatus::Blocked);
+        assert_eq!(
+            text_of(&blocked, 1, StatusIndicatorStyle::Symbols, 0),
+            ("1 × x".to_owned(), Some(2)),
+        );
+    }
+
+    #[test]
+    fn zoomed_tab_keeps_its_marker_last() {
+        let mut zoomed = tab("build", true, AgentStatus::Done);
+        zoomed.zoomed = true;
+        assert_eq!(
+            text_of(&zoomed, 1, StatusIndicatorStyle::Symbols, 0),
+            ("1 ✓ build Z".to_owned(), Some(2)),
+        );
+    }
 
     #[test]
     fn trailing_scroll_limit_accounts_for_full_widths_and_separators() {

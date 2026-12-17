@@ -527,3 +527,53 @@ fn close_confirmation_error_becomes_client_owned_overlay_and_stable_workspace_cl
             if params.workspace_id == "ws_1" && !params.close_group
     ));
 }
+
+#[test]
+fn working_background_tab_spins_in_its_status_color_while_the_spinner_ticks() {
+    let mut projected = snapshot();
+    projected.tabs.push(ClientShellTab {
+        tab_id: "tab_2".into(),
+        workspace_id: "ws_1".into(),
+        number: 2,
+        label: "beta".into(),
+        custom_label: true,
+        zoomed: false,
+        focused: false,
+        agent_status: AgentStatus::Working,
+    });
+    let config = ClientShellConfig::from_config(&Config::default());
+    let working_color = super::status_color(AgentStatus::Working, &config.palette);
+    let mut state = ClientShellState::new(config);
+    state.set_snapshot(Box::new(projected.clone()));
+    state.set_pane_surface(surface());
+
+    let epoch = state.tab_spinner_epoch;
+    assert!(
+        !state.tick_tab_spinner(epoch),
+        "same frame needs no repaint"
+    );
+    assert!(state.tick_tab_spinner(epoch + super::render::TAB_SPINNER_INTERVAL));
+    assert!(!state.tick_tab_spinner(epoch + super::render::TAB_SPINNER_INTERVAL));
+
+    let frame = state.compose(106, 20).expect("tab bar frame");
+    let glyph = super::render::TAB_SPINNER_FRAMES[1];
+    let rect = state
+        .hits
+        .tabs
+        .iter()
+        .find(|(_, tab_id)| tab_id == "tab_2")
+        .expect("working tab hit")
+        .0;
+    let (x, y) = cell_symbol_position(&frame, rect, &format!("2 {glyph} beta"));
+    let buffer = frame.to_ratatui_buffer().expect("tab bar buffer");
+    let icon = buffer.cell((x + 2, y)).expect("spinner cell");
+    assert_eq!(icon.symbol(), glyph);
+    assert_eq!(icon.fg, working_color);
+
+    projected.tabs[1].agent_status = AgentStatus::Idle;
+    state.set_snapshot(Box::new(projected));
+    assert!(
+        !state.tick_tab_spinner(epoch + super::render::TAB_SPINNER_INTERVAL * 2),
+        "no repaint once nothing visible is working"
+    );
+}

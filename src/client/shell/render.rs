@@ -12,6 +12,8 @@ pub(super) use super::aggregate_navigation::navigator_rows as client_navigator_r
 pub(super) use overlays::{render_client_overlay, render_context_menu, render_global_menu};
 pub(super) use sidebar::{render_collapsed_sidebar, render_sidebar, workspace_entries};
 pub(super) use tabs::{render_tab_bar, tab_bar_status_width};
+#[cfg(test)]
+pub(super) use tabs::{TAB_SPINNER_FRAMES, TAB_SPINNER_INTERVAL};
 
 pub(in crate::client::shell) fn render_sidebar_background(
     buffer: &mut Buffer,
@@ -244,6 +246,8 @@ pub(super) struct ShellRenderState<'a> {
     pub(super) sidebar_collapsed: bool,
     pub(super) sidebar_section_split: f32,
     pub(super) tab_drag_insert_index: Option<usize>,
+    pub(super) tab_spinner_frame: usize,
+    pub(super) tab_statuses_stale: bool,
     pub(super) selected_workspace_id: Option<&'a WorkspaceNavigationTarget>,
     pub(super) reveal_navigation_workspace: &'a mut bool,
     pub(super) dragged_workspace_id: Option<&'a str>,
@@ -318,6 +322,8 @@ pub(super) fn render_shell(
             state.tab_scroll,
             state.reveal_focused_tab,
             state.tab_drag_insert_index,
+            state.tab_spinner_frame,
+            state.tab_statuses_stale,
             &mut hits,
         );
     }

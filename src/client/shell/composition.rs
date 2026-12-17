@@ -54,6 +54,7 @@ impl ClientShellState {
                 && self.endpoint_status(&self.active_endpoint_id)
                     == Some(ClientEndpointStatus::Online)
         });
+        let tab_statuses_stale = self.active_endpoint_stale();
         let mut render_state = render::ShellRenderState {
             machine_diagnostics: &self.machine_diagnostics,
             endpoints: &self.endpoints,
@@ -69,6 +70,8 @@ impl ClientShellState {
             sidebar_collapsed: false,
             sidebar_section_split: self.sidebar_section_split,
             tab_drag_insert_index: None,
+            tab_spinner_frame: self.tab_spinner_frame,
+            tab_statuses_stale,
             selected_workspace_id: self
                 .navigate_workspace_id
                 .as_ref()
@@ -205,6 +208,7 @@ impl ClientShellState {
             _ => (None, None),
         };
         let mut buffer = Buffer::empty(Rect::new(0, 0, cols, rows));
+        let tab_statuses_stale = self.active_endpoint_stale();
         self.hits = render::render_shell(
             &mut buffer,
             layout,
@@ -225,6 +229,8 @@ impl ClientShellState {
                 sidebar_collapsed: self.sidebar_collapsed,
                 sidebar_section_split: self.sidebar_section_split,
                 tab_drag_insert_index,
+                tab_spinner_frame: self.tab_spinner_frame,
+                tab_statuses_stale,
                 selected_workspace_id: self
                     .navigate_workspace_id
                     .as_ref()
