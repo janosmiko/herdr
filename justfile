@@ -88,6 +88,14 @@ build:
 build:
     python scripts/package_windows_conpty.py build-local
 
+# Install to ~/.local/bin, signed with the "herdr Dev" cert so macOS privacy grants (Full Disk Access) survive rebuilds
+[macos]
+install-local: build
+    cp target/release/herdr ~/.local/bin/herdr.new
+    codesign -f -s "herdr Dev" --identifier dev.janosmiko.herdr ~/.local/bin/herdr.new
+    # Swap by rename: rewriting the binary in place can kill the running server.
+    mv ~/.local/bin/herdr.new ~/.local/bin/herdr
+
 # Non-gating full-render scaling profile for background workspaces and active panes
 bench-render-scale:
     cargo test --release --locked --bin herdr render_scale_profile -- --ignored --nocapture --test-threads=1

@@ -1,0 +1,4 @@
+[tools]
+just = "1.59.0"
+# The vendored libghostty-vt build requires exactly Zig 0.16.0.
+zig = "0.16.0"
