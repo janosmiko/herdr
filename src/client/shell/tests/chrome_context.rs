@@ -564,9 +564,10 @@ fn working_background_tab_spins_in_its_status_color_while_the_spinner_ticks() {
         .find(|(_, tab_id)| tab_id == "tab_2")
         .expect("working tab hit")
         .0;
-    let (x, y) = cell_symbol_position(&frame, rect, &format!("2 {glyph} beta"));
+    let separator = super::render::TAB_SEPARATOR;
+    let (x, y) = cell_symbol_position(&frame, rect, &format!("2{separator}{glyph}{separator}beta"));
     let buffer = frame.to_ratatui_buffer().expect("tab bar buffer");
-    let icon = buffer.cell((x + 2, y)).expect("spinner cell");
+    let icon = buffer.cell((x + 4, y)).expect("spinner cell");
     assert_eq!(icon.symbol(), glyph);
     assert_eq!(icon.fg, working_color);
 

@@ -31,7 +31,8 @@ pub(crate) fn render_tab_bar(
             let icon = (!stale)
                 .then(|| tab_status_icon(tab.agent_status, config.status_indicators, spinner_frame))
                 .flatten();
-            tab_text(tab, index + 1, icon)
+            let (text, column) = tab_text(tab, index + 1, icon);
+            (text, column.zip(icon))
         })
         .collect::<Vec<_>>();
     let desired_widths = texts
@@ -102,7 +103,7 @@ pub(crate) fn render_tab_bar(
     let mut first_visible = None;
     let mut last_visible = None;
     for (index, tab) in tabs.iter().enumerate().skip(*tab_scroll) {
-        let (name, icon_column) = &texts[index];
+        let (name, icon_cell) = &texts[index];
         let desired = desired_widths[index];
         let remaining = tab_right.saturating_sub(x);
         let width = desired.min(remaining);
@@ -133,7 +134,7 @@ pub(crate) fn render_tab_bar(
             right_padding = padding.saturating_sub(left) as usize,
         );
         put_text(buffer, rect.x, rect.y, rect.width, &text, style);
-        if let Some(column) = icon_column.filter(|_| !tab.focused) {
+        if let Some((column, icon)) = icon_cell.filter(|_| !tab.focused) {
             let icon_x = rect.x.saturating_add(left).saturating_add(column as u16);
             if icon_x < rect.right() {
                 put_text(
@@ -141,7 +142,7 @@ pub(crate) fn render_tab_bar(
                     icon_x,
                     rect.y,
                     1,
-                    &name[column..],
+                    icon,
                     style.fg(status_color(tab.agent_status, palette)),
                 );
             }
@@ -410,18 +411,21 @@ fn tab_status_icon(
     }
 }
 
-/// Returns the tab's text and the column of its status icon within that text.
+/// The powerline soft divider, so it needs a Nerd Font.
+pub(crate) const TAB_SEPARATOR: &str = " \u{e0b1} ";
+
+/// Returns the tab's text and the display column of its status icon within that text.
 fn tab_text(tab: &ClientShellTab, position: usize, icon: Option<&str>) -> (String, Option<usize>) {
     let mut text = position.to_string();
     let icon = icon.map(|icon| {
-        let column = text.len() + 1;
-        text.push(' ');
+        text.push_str(TAB_SEPARATOR);
+        let column = display_width(&text) as usize;
         text.push_str(icon);
         column
     });
     // Herdr names an unnamed tab after its position, which the text already starts with.
     if tab.label != position.to_string() {
-        text.push(' ');
+        text.push_str(TAB_SEPARATOR);
         text.push_str(&tab.label);
     }
     if tab.zoomed {
@@ -463,7 +467,7 @@ impl ClientShellState {
 
 #[cfg(test)]
 mod tests {
-    use super::{max_tab_scroll, tab_status_icon, tab_text, TAB_SPINNER_FRAMES};
+    use super::{max_tab_scroll, tab_status_icon, tab_text, TAB_SEPARATOR, TAB_SPINNER_FRAMES};
     use crate::api::schema::AgentStatus;
     use crate::config::StatusIndicatorStyle;
     use crate::protocol::ClientShellTab;
@@ -513,7 +517,7 @@ mod tests {
             StatusIndicatorStyle::Symbols,
             0,
         );
-        assert_eq!(text, ("2 beta".to_owned(), None));
+        assert_eq!(text, (format!("2{TAB_SEPARATOR}beta"), None));
     }
 
     #[test]
@@ -524,7 +528,7 @@ mod tests {
             StatusIndicatorStyle::Symbols,
             0,
         );
-        assert_eq!(text, ("3 build".to_owned(), None));
+        assert_eq!(text, (format!("3{TAB_SEPARATOR}build"), None));
     }
 
     #[test]
@@ -534,7 +538,10 @@ mod tests {
             let glyph = TAB_SPINNER_FRAMES[frame % TAB_SPINNER_FRAMES.len()];
             assert_eq!(
                 text_of(&working, 12, StatusIndicatorStyle::Symbols, frame),
-                (format!("12 {glyph} build"), Some(3)),
+                (
+                    format!("12{TAB_SEPARATOR}{glyph}{TAB_SEPARATOR}build"),
+                    Some(5)
+                ),
             );
         }
     }
@@ -544,16 +551,16 @@ mod tests {
         let done = tab("2", false, AgentStatus::Done);
         assert_eq!(
             text_of(&done, 2, StatusIndicatorStyle::Symbols, 0),
-            ("2 ✓".to_owned(), Some(2)),
+            (format!("2{TAB_SEPARATOR}✓"), Some(4)),
         );
         assert_eq!(
             text_of(&done, 2, StatusIndicatorStyle::Dots, 0),
-            ("2 ●".to_owned(), Some(2)),
+            (format!("2{TAB_SEPARATOR}●"), Some(4)),
         );
         let blocked = tab("x", true, AgentStatus::Blocked);
         assert_eq!(
             text_of(&blocked, 1, StatusIndicatorStyle::Symbols, 0),
-            ("1 × x".to_owned(), Some(2)),
+            (format!("1{TAB_SEPARATOR}×{TAB_SEPARATOR}x"), Some(4)),
         );
     }
 
@@ -563,7 +570,7 @@ mod tests {
         zoomed.zoomed = true;
         assert_eq!(
             text_of(&zoomed, 1, StatusIndicatorStyle::Symbols, 0),
-            ("1 ✓ build Z".to_owned(), Some(2)),
+            (format!("1{TAB_SEPARATOR}✓{TAB_SEPARATOR}build Z"), Some(4)),
         );
     }
 

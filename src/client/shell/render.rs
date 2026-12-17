@@ -13,7 +13,7 @@ pub(super) use overlays::{render_client_overlay, render_context_menu, render_glo
 pub(super) use sidebar::{render_collapsed_sidebar, render_sidebar, workspace_entries};
 pub(super) use tabs::{render_tab_bar, tab_bar_status_width};
 #[cfg(test)]
-pub(super) use tabs::{TAB_SPINNER_FRAMES, TAB_SPINNER_INTERVAL};
+pub(super) use tabs::{TAB_SEPARATOR, TAB_SPINNER_FRAMES, TAB_SPINNER_INTERVAL};
 
 pub(in crate::client::shell) fn render_sidebar_background(
     buffer: &mut Buffer,
