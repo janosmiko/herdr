@@ -294,6 +294,61 @@ fn next_workspace_skips_members_of_a_collapsed_group() {
     ));
 }
 
+#[test]
+fn number_token_counts_visible_rows_in_the_order_switch_workspace_uses() {
+    let mut config = Config::default();
+    config.ui.sidebar.spaces =
+        toml::from_str(r#"rows = [["number", "workspace"]]"#).expect("number token");
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&config));
+    state.set_snapshot(Box::new(grouped_snapshot(&[
+        Some("ferry"),
+        None,
+        Some("ferry"),
+        None,
+    ])));
+    state.set_pane_surface(surface());
+
+    for (collapsed, expected) in [
+        (false, &["ws_1", "ws_3", "ws_2", "ws_4"][..]),
+        (true, &["ws_1", "ws_2", "ws_4"][..]),
+    ] {
+        if collapsed {
+            state.collapsed_groups.insert("group:ferry".into());
+        }
+        let frame = state.compose(106, 40).expect("composed frame");
+        let buffer = frame.to_ratatui_buffer().expect("sidebar buffer");
+        assert_eq!(state.hits.workspaces.len(), expected.len());
+        for (position, workspace_id) in expected.iter().enumerate() {
+            let rect = row_rect(&state, workspace_id);
+            let text = (rect.x..rect.right())
+                .map(|x| buffer[(x, rect.y)].symbol())
+                .collect::<String>();
+            let label = workspace_id.replace("ws_", "space-");
+            assert!(
+                text.trim()
+                    .starts_with(&format!("{} · {label}", position + 1)),
+                "{workspace_id}: {text:?}"
+            );
+
+            let mut outcome = ClientShellInput::default();
+            state.record_binding(
+                crate::input::KeybindMatch::Action(crate::input::KeybindAction::SwitchWorkspace(
+                    position,
+                )),
+                &mut outcome,
+            );
+            assert!(outcome.actions.iter().any(|action| matches!(
+                action,
+                ClientShellAction::Endpoint { request, .. } if matches!(
+                    &request.method,
+                    crate::api::schema::Method::WorkspaceFocus(target)
+                        if target.workspace_id == *workspace_id
+                )
+            )));
+        }
+    }
+}
+
 fn row_rect(state: &ClientShellState, workspace_id: &str) -> Rect {
     state
         .hits

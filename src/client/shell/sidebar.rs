@@ -249,7 +249,7 @@ pub(crate) fn render_sidebar(
                     workspace_rows(
                         workspace,
                         displayed_workspace_status(snapshot, workspace, state.collapsed_groups),
-                        entry.indented,
+                        entry,
                         &config.spaces,
                     )
                     .len()
@@ -340,7 +340,7 @@ pub(crate) fn render_sidebar(
             continue;
         };
         let status = displayed_workspace_status(snapshot, workspace, state.collapsed_groups);
-        let rows = workspace_rows(workspace, status, entry.indented, &config.spaces);
+        let rows = workspace_rows(workspace, status, entry, &config.spaces);
         let row_height = (rows.len().max(1).min(u16::MAX as usize) as u16).min(body.height);
         if y.saturating_add(row_height) > body.bottom() {
             break;
@@ -550,6 +550,7 @@ pub(in crate::client::shell) fn sidebar_rows(
                 .filter(|member| snapshot.workspaces[*member].focused)
                 .map(|index| WorkspaceEntry {
                     index,
+                    number: 0,
                     indented: false,
                     last_child: false,
                     grouped: true,
@@ -581,6 +582,14 @@ pub(in crate::client::shell) fn sidebar_rows(
     for group in groups {
         push_group(&mut rows, group);
     }
+    // Entries carry number 0 until every row is in its final position.
+    let entries = rows.iter_mut().filter_map(|row| match row {
+        SidebarRow::Workspace(entry) => Some(entry),
+        SidebarRow::Group(_) => None,
+    });
+    for (position, entry) in entries.enumerate() {
+        entry.number = position + 1;
+    }
     rows
 }
 
@@ -595,6 +604,7 @@ fn worktree_entries(
     let worktree_of = |index: usize| snapshot.workspaces[index].worktree.as_ref();
     let entry = |index, indented, last_child| WorkspaceEntry {
         index,
+        number: 0,
         indented,
         last_child,
         grouped,
@@ -848,10 +858,10 @@ pub(in crate::client::shell) fn displayed_workspace_status(
 pub(in crate::client::shell) fn workspace_rows(
     workspace: &ClientShellWorkspace,
     status: crate::api::schema::AgentStatus,
-    indented: bool,
+    entry: &WorkspaceEntry,
     config: &SpacesSidebarConfig,
 ) -> Vec<Vec<crate::ui::ResolvedToken>> {
-    let label = if indented && !workspace.custom_label {
+    let label = if entry.indented && !workspace.custom_label {
         workspace
             .branch
             .as_deref()
@@ -864,12 +874,13 @@ pub(in crate::client::shell) fn workspace_rows(
     crate::ui::sidebar_space_rows(
         config,
         crate::ui::SpaceTokenContext {
+            number: entry.number,
             workspace: label,
             branch: workspace.branch.as_deref(),
             state_text: status_text(status),
             ahead_behind: workspace.git_ahead_behind,
             tokens: &token_values,
-            suppress_git_details: indented,
+            suppress_git_details: entry.indented,
         },
     )
 }
