@@ -523,6 +523,27 @@ impl AppState {
         disbanded
     }
 
+    /// Returns the nearest member of the same group that stays open: the next one, else the previous one.
+    pub(crate) fn group_sibling(&self, ws_idx: usize, closing: &[usize]) -> Option<usize> {
+        let group = self.workspaces.get(ws_idx)?.group.as_ref()?;
+        let stays_open = |idx: &usize| {
+            self.workspaces[*idx].group.as_ref() == Some(group) && !closing.contains(idx)
+        };
+        (ws_idx + 1..self.workspaces.len())
+            .find(stays_open)
+            .or_else(|| (0..ws_idx).rev().find(stays_open))
+    }
+
+    /// Returns the id that keeps or gets the focus when the `closing` workspaces go away.
+    fn focus_id_after_close(&self, ws_idx: usize, closing: &[usize]) -> Option<String> {
+        let ws_idx = if closing.contains(&ws_idx) {
+            self.group_sibling(ws_idx, closing)?
+        } else {
+            ws_idx
+        };
+        self.workspaces.get(ws_idx).map(|ws| ws.id.clone())
+    }
+
     /// Puts workspaces in `group`, or removes them from their group with `None`.
     /// Joining a group that has other members moves them after its last member.
     /// Returns the ids whose group changed and whether the order changed.
@@ -750,10 +771,9 @@ impl AppState {
                 crate::logging::workspace_closed(&workspace_id);
             }
         }
-        let active_workspace_id = self
+        let focus_id = self
             .active
-            .and_then(|idx| self.workspaces.get(idx))
-            .map(|ws| ws.id.clone());
+            .and_then(|idx| self.focus_id_after_close(idx, &close_indices));
         self.remove_plugin_pane_records(pane_ids);
         let mut left_groups = Vec::new();
         for idx in close_indices.iter().rev() {
@@ -765,8 +785,8 @@ impl AppState {
             self.active = None;
             self.selected = 0;
         } else {
-            // Keep focus on the previously focused workspace
-            if let Some(id) = active_workspace_id {
+            // Keep focus on the previously focused workspace or in its group
+            if let Some(id) = focus_id {
                 if let Some(idx) = self.workspaces.iter().position(|ws| ws.id == id) {
                     self.selected = idx;
                 }
@@ -2173,9 +2193,8 @@ impl AppState {
         if should_close_workspace {
             let active_workspace_id = self
                 .active
-                .and_then(|idx| self.workspaces.get(idx))
-                .map(|ws| ws.id.clone());
-            let selected_workspace_id = self.workspaces.get(self.selected).map(|ws| ws.id.clone());
+                .and_then(|idx| self.focus_id_after_close(idx, &[ws_idx]));
+            let selected_workspace_id = self.focus_id_after_close(self.selected, &[ws_idx]);
             let left_group = self.workspaces.remove(ws_idx).group;
             self.disband_single_member_groups(left_group);
             self.remove_unattached_terminal_ids(workspace_terminal_ids);
@@ -2186,7 +2205,7 @@ impl AppState {
                     self.mode = Mode::Navigate;
                 }
             } else {
-                // Keep focus on the previously focused workspace
+                // Keep focus on the previously focused workspace or in its group
                 if let Some(id) = active_workspace_id {
                     if let Some(idx) = self.workspaces.iter().position(|ws| ws.id == id) {
                         self.active = Some(idx);
@@ -3116,6 +3135,40 @@ mod tests {
         let pane_id = state.workspaces[0].tabs[0].root_pane;
         state.handle_pane_died(pane_id);
         assert_eq!(names_and_groups(&state), [group_entry("b", None)]);
+    }
+
+    #[test]
+    fn closing_the_focused_workspace_focuses_a_member_of_its_group() {
+        let data = Some("data");
+        // (groups, closed workspace, workspace that gets the focus)
+        let cases = [
+            (vec![data, None, data, None], 0, "c"),
+            (vec![data, None, data, None], 2, "a"),
+            (vec![data, data, None, data], 1, "d"),
+            (vec![data, None, None], 0, "b"),
+            (vec![None, data, data], 0, "b"),
+        ];
+        for (groups, closed, expected) in cases {
+            for pane_exit in [false, true] {
+                let mut state = app_with_groups(&groups);
+                state.active = Some(closed);
+                state.selected = closed;
+                if pane_exit {
+                    let pane_id = state.workspaces[closed].tabs[0].root_pane;
+                    state.handle_pane_died(pane_id);
+                } else {
+                    state.close_selected_workspace();
+                }
+
+                let active = state.active.expect("active workspace");
+                assert_eq!(
+                    state.workspaces[active].display_name(),
+                    expected,
+                    "groups {groups:?}, closed {closed}, pane exit {pane_exit}"
+                );
+                assert_eq!(state.selected, active);
+            }
+        }
     }
 
     #[test]

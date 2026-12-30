@@ -1166,7 +1166,13 @@ impl App {
 
         let mut closed_workspace_id = None;
         if source_workspace_empty && cross_workspace {
+            let sibling = self.state.group_sibling(source_ws_idx, &[source_ws_idx]);
             self.state.workspaces.remove(source_ws_idx);
+            let next_ws_idx = match sibling {
+                Some(idx) if idx > source_ws_idx => idx - 1,
+                Some(idx) => idx,
+                None => source_ws_idx.min(self.state.workspaces.len().saturating_sub(1)),
+            };
             closed_workspace_id = Some(previous_workspace_id.clone());
             if self.state.workspaces.is_empty() {
                 self.state.active = None;
@@ -1174,14 +1180,13 @@ impl App {
             } else {
                 if let Some(active) = self.state.active {
                     if active == source_ws_idx {
-                        self.state.active =
-                            Some(source_ws_idx.min(self.state.workspaces.len() - 1));
+                        self.state.active = Some(next_ws_idx);
                     } else if active > source_ws_idx {
                         self.state.active = Some(active - 1);
                     }
                 }
                 if self.state.selected == source_ws_idx {
-                    self.state.selected = source_ws_idx.min(self.state.workspaces.len() - 1);
+                    self.state.selected = next_ws_idx;
                 } else if self.state.selected > source_ws_idx {
                     self.state.selected -= 1;
                 }
@@ -3632,6 +3637,7 @@ mod tests {
         let source = app.state.workspaces[0].tabs[0].root_pane;
         seed_terminal_states(&mut app);
         let pane_id = app.public_pane_id(0, source).unwrap();
+        app.state.active = Some(0);
 
         app.handle_pane_move(
             "req".into(),
@@ -3641,15 +3647,12 @@ mod tests {
                     label: None,
                     tab_label: None,
                 },
-                focus: true,
+                focus: false,
             },
         );
 
-        assert!(app
-            .state
-            .workspaces
-            .iter()
-            .any(|workspace| workspace.id == survivor_id));
+        let active = app.state.active.expect("active workspace");
+        assert_eq!(app.state.workspaces[active].id, survivor_id);
         assert!(app
             .state
             .workspaces
