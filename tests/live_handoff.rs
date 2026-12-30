@@ -8,7 +8,7 @@ use std::net::{TcpListener, TcpStream};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -747,6 +747,142 @@ fn live_handoff_unknown_pane_exit_preserves_session_on_shutdown() {
         Some(1)
     );
 
+    cleanup_test_base(&base);
+}
+
+fn spawn_attached_client(
+    config_home: &Path,
+    runtime_dir: &Path,
+    api_socket: &Path,
+) -> (SpawnedHerdr, Arc<Mutex<String>>) {
+    // The onboarding dialog would cover the pane output.
+    fs::create_dir_all(config_home.join("herdr-dev")).unwrap();
+    fs::write(
+        config_home.join("herdr-dev/config.toml"),
+        "onboarding = false\n",
+    )
+    .unwrap();
+
+    let pair = native_pty_system()
+        .openpty(PtySize {
+            rows: 24,
+            cols: 80,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .unwrap();
+    let mut cmd = CommandBuilder::new(env!("CARGO_BIN_EXE_herdr"));
+    support::isolate_herdr_test_process(&mut cmd);
+    cmd.arg("client");
+    cmd.env("HERDR_DISABLE_SOUND", "1");
+    cmd.env("XDG_STATE_HOME", runtime_dir.join("state"));
+    cmd.env("XDG_CONFIG_HOME", config_home);
+    cmd.env("XDG_RUNTIME_DIR", runtime_dir);
+    cmd.env("HERDR_SOCKET_PATH", api_socket);
+    cmd.env(
+        "HERDR_CLIENT_SOCKET_PATH",
+        runtime_dir.join("herdr-client.sock"),
+    );
+    cmd.env_remove("HERDR_ENV");
+
+    let child = pair.slave.spawn_command(cmd).unwrap();
+    register_spawned_herdr_pid(child.process_id());
+    drop(pair.slave);
+
+    let output = Arc::new(Mutex::new(String::new()));
+    let captured = output.clone();
+    let mut reader = pair.master.try_clone_reader().unwrap();
+    thread::spawn(move || {
+        let mut buf = [0u8; 4096];
+        while let Ok(n @ 1..) = reader.read(&mut buf) {
+            captured
+                .lock()
+                .unwrap()
+                .push_str(&String::from_utf8_lossy(&buf[..n]));
+        }
+    });
+
+    (
+        SpawnedHerdr {
+            _master: pair.master,
+            child,
+        },
+        output,
+    )
+}
+
+fn echo_and_wait_for_client(
+    api_socket: &Path,
+    pane_id: &str,
+    output: &Mutex<String>,
+    marker: &str,
+) {
+    // The split quotes keep the echoed command line from matching the marker.
+    let (head, tail) = marker.split_at(3);
+    assert_ok(request(
+        api_socket,
+        serde_json::json!({
+            "id": "test:pane:send",
+            "method": "pane.send_input",
+            "params": {"pane_id": pane_id, "text": format!("echo {head}''{tail}"), "keys": ["Enter"]}
+        }),
+    ));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !output.lock().unwrap().contains(marker) {
+        assert!(
+            Instant::now() < deadline,
+            "client did not render {marker}; output: {:?}",
+            output.lock().unwrap()
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn live_handoff_reconnects_the_attached_client() {
+    let _lock = test_lock();
+    let base = unique_test_dir();
+    let config_home = base.join("config");
+    let runtime_dir = base.join("runtime");
+    let api_socket = runtime_dir.join("herdr.sock");
+
+    let server = spawn_server(&config_home, &runtime_dir, &api_socket);
+    wait_for_socket(&api_socket, Duration::from_secs(10));
+    register_runtime_dir(&runtime_dir);
+    let created = request(
+        &api_socket,
+        serde_json::json!({
+            "id": "test:workspace:create",
+            "method": "workspace.create",
+            "params": {"cwd": "/tmp", "focus": true}
+        }),
+    );
+    let pane_id = created["result"]["root_pane"]["pane_id"]
+        .as_str()
+        .expect("root pane id")
+        .to_string();
+
+    let (mut client, output) = spawn_attached_client(&config_home, &runtime_dir, &api_socket);
+    echo_and_wait_for_client(&api_socket, &pane_id, &output, "before-handoff");
+
+    assert_ok(request(
+        &api_socket,
+        serde_json::json!({"id":"test:handoff","method":"server.live_handoff","params":{}}),
+    ));
+    drop(server);
+    wait_for_api(&api_socket, Duration::from_secs(10));
+
+    echo_and_wait_for_client(&api_socket, &pane_id, &output, "after-handoff");
+    assert!(
+        client.child.try_wait().unwrap().is_none(),
+        "client process must survive the handoff"
+    );
+
+    drop(client);
+    assert_ok(request(
+        &api_socket,
+        serde_json::json!({"id":"test:stop","method":"server.stop","params":{}}),
+    ));
     cleanup_test_base(&base);
 }
 

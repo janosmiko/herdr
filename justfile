@@ -96,6 +96,11 @@ install-local: build
     # Swap by rename: rewriting the binary in place can kill the running server.
     mv ~/.local/bin/herdr.new ~/.local/bin/herdr
 
+# Install the local build and move the running server's panes to it without stopping them
+[macos]
+deploy-local: install-local
+    ~/.local/bin/herdr server live-handoff --import-exe ~/.local/bin/herdr
+
 # Non-gating full-render scaling profile for background workspaces and active panes
 bench-render-scale:
     cargo test --release --locked --bin herdr render_scale_profile -- --ignored --nocapture --test-threads=1

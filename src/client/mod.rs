@@ -26,6 +26,8 @@ mod events;
 mod frame_output;
 #[cfg(test)]
 mod frame_output_tests;
+#[cfg(unix)]
+mod handoff_reconnect;
 mod handshake;
 mod image_files;
 mod input;
@@ -254,6 +256,10 @@ fn run_client_with_mode(
             ));
         }
     };
+    #[cfg(unix)]
+    let server_socket = (client_rendered_shell && !is_remote_client_process())
+        .then(|| crate::ipc::socket_file_identity(&socket_path).ok())
+        .flatten();
 
     // Get one coherent geometry snapshot before raw mode changes the terminal.
     let (cols, rows, cell_width_px, cell_height_px, exact_cell_size) =
@@ -351,6 +357,8 @@ fn run_client_with_mode(
     // ctrlc's "termination" feature also catches SIGTERM/SIGHUP so direct
     // termination signals still run the quit path and TerminalGuard::Drop.
     let quit_flag = should_quit.clone();
+    #[cfg(unix)]
+    let reconnect_cancelled = should_quit.clone();
     if let Err(err) = ctrlc::set_handler(move || {
         quit_flag.store(true, Ordering::Release);
     }) {
@@ -378,6 +386,21 @@ fn run_client_with_mode(
     let terminal_restore_failed = terminal_guard.restore().is_err();
 
     if let Err(err) = result {
+        #[cfg(unix)]
+        if let Some(old_server) = server_socket
+            .as_ref()
+            .filter(|_| !terminal_restore_failed && handoff_reconnect::is_handoff(&err))
+        {
+            let _ = writeln!(
+                io::stderr(),
+                "herdr: server update in progress; reconnecting"
+            );
+            info!("server handoff started; waiting for the replacement server");
+            let error =
+                handoff_reconnect::reconnect(&socket_path, old_server, &reconnect_cancelled);
+            warn!(%error, "failed to reconnect after server handoff");
+            let _ = writeln!(io::stderr(), "herdr: failed to reconnect: {error}");
+        }
         let _ = writeln!(io::stderr(), "herdr: {err}");
         rt.shutdown_timeout(Duration::from_millis(100));
         crate::logging::shutdown("client");
