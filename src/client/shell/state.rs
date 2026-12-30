@@ -324,6 +324,7 @@ pub(super) enum ClientRenameTarget {
         source_workspace_id: Option<String>,
         cwd: Option<String>,
         suggested_name: String,
+        group: Option<String>,
     },
     Workspace {
         workspace_id: String,
@@ -671,6 +672,10 @@ impl ClientShellOverlay {
 #[derive(Debug)]
 pub(super) enum PendingEndpointKind {
     Generic,
+    WorkspaceCreate {
+        /// Set after creation, because `workspace.create` has no group parameter.
+        group: Option<String>,
+    },
     ProductAnnouncementDismiss {
         version: String,
         id: String,

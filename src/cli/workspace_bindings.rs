@@ -4,7 +4,7 @@ use clap::{Arg, ArgMatches, Command};
 
 use crate::api::schema::workspaces::{
     WorkspaceCloseProjection, WorkspaceCreateProjection, WorkspaceMetadataProjection,
-    WorkspaceRenameProjection,
+    WorkspaceRenameProjection, WorkspaceSetGroupProjection,
 };
 use crate::api::schema::{EmptyParams, Method, Request, WorkspaceTarget};
 
@@ -25,6 +25,36 @@ pub(crate) fn label() -> Input<String> {
         Ok(())
     })
     .verbatim()
+}
+
+pub(crate) fn grouped_workspace_id() -> Input<Vec<String>> {
+    Input::positional("workspace_id", 0, |slot, value| {
+        slot.push(super::normalize_workspace_id(value));
+        Ok(())
+    })
+}
+
+pub(crate) fn group() -> Field<Option<String>> {
+    Field::new(None)
+        .input(
+            Input::rest("group", "GROUP", 1, |slot, value| {
+                *slot = Some(value.to_owned());
+                Ok(())
+            })
+            .verbatim()
+            .configure(|arg| {
+                arg.required(false)
+                    .required_unless_present("clear")
+                    .conflicts_with("clear")
+            }),
+        )
+        .input(
+            Input::flag("clear", |slot, _| {
+                *slot = None;
+                Ok(())
+            })
+            .help("Remove the workspace from its group"),
+        )
 }
 
 pub(crate) fn environment() -> Input<HashMap<String, String>> {
@@ -125,7 +155,7 @@ impl Leaf {
     }
 }
 
-pub(crate) const LEAVES: [Leaf; 7] = [
+pub(crate) const LEAVES: [Leaf; 8] = [
     Leaf {
         name: "list",
         about: "List workspaces",
@@ -172,6 +202,16 @@ pub(crate) const LEAVES: [Leaf; 7] = [
         arguments: WorkspaceRenameProjection::arguments,
         method: |matches| {
             WorkspaceRenameProjection::from_matches(matches).map(Method::WorkspaceRename)
+        },
+    },
+    Leaf {
+        name: "set-group",
+        about: "Move a workspace to a group",
+        id: "cli:workspace:set-group",
+        quiet: false,
+        arguments: WorkspaceSetGroupProjection::arguments,
+        method: |matches| {
+            WorkspaceSetGroupProjection::from_matches(matches).map(Method::WorkspaceSetGroup)
         },
     },
     Leaf {
@@ -271,6 +311,27 @@ mod tests {
             .get_arguments()
             .any(|arg| arg.get_long() == Some("group") && arg.is_hide_set()));
         command().debug_assert();
+    }
+
+    #[test]
+    fn workspace_projection_sets_or_clears_a_group() {
+        assert_eq!(
+            serde_json::to_value(request("set-group", &["id", "my", "group"]).unwrap()).unwrap(),
+            serde_json::json!({
+                "id": "cli:workspace:set-group", "method": "workspace.set_group",
+                "params": {"workspace_ids": ["id"], "group": "my group"}
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(request("set-group", &["id", "--clear"]).unwrap()).unwrap(),
+            serde_json::json!({
+                "id": "cli:workspace:set-group", "method": "workspace.set_group",
+                "params": {"workspace_ids": ["id"]}
+            })
+        );
+        assert!(
+            matches!(request("set-group", &["id"]), Err(ParseError::Clap(error)) if error.kind() == clap::error::ErrorKind::MissingRequiredArgument)
+        );
     }
 
     #[test]

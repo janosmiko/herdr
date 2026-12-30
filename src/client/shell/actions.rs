@@ -25,10 +25,13 @@ impl ClientShellState {
                         action,
                         crate::input::KeybindAction::RenameWorkspace
                             | crate::input::KeybindAction::CloseWorkspace
+                            | crate::input::KeybindAction::NewWorkspaceInGroup
+                            | crate::input::KeybindAction::ToggleWorkspaceGroup
+                            | crate::input::KeybindAction::MoveWorkspaceToGroup
                     )
                 {
                     self.receive_endpoint_unavailable(
-                        "Select an available workspace and press Enter before renaming or closing it"
+                        "Select an available workspace and press Enter before using workspace actions"
                             .into(),
                     );
                     outcome.repaint = true;
@@ -80,11 +83,27 @@ impl ClientShellState {
                     outcome.resize = true;
                     return;
                 }
-                if action == crate::input::KeybindAction::NewWorkspace {
+                if action == crate::input::KeybindAction::ToggleWorkspaceGroup {
+                    self.toggle_current_workspace_group(outcome);
+                    return;
+                }
+                if action == crate::input::KeybindAction::MoveWorkspaceToGroup {
+                    self.open_current_workspace_group_picker();
+                    outcome.repaint = true;
+                    return;
+                }
+                if matches!(
+                    action,
+                    crate::input::KeybindAction::NewWorkspace
+                        | crate::input::KeybindAction::NewWorkspaceInGroup
+                ) {
+                    let group = (action == crate::input::KeybindAction::NewWorkspaceInGroup)
+                        .then(|| self.current_workspace_group())
+                        .flatten();
                     if self.config.prompt_new_workspace_name {
-                        self.open_new_workspace_overlay();
+                        self.open_new_workspace_overlay(group);
                     } else {
-                        self.push_endpoint_method(
+                        self.push_endpoint_method_with_kind(
                             crate::api::schema::Method::WorkspaceCreate(
                                 crate::api::schema::WorkspaceCreateParams {
                                     source_workspace_id: self.workspace_action_id(),
@@ -94,6 +113,7 @@ impl ClientShellState {
                                     env: Default::default(),
                                 },
                             ),
+                            PendingEndpointKind::WorkspaceCreate { group },
                             outcome,
                         );
                     }
@@ -568,6 +588,21 @@ impl ClientShellState {
         }
         match pending.kind {
             PendingEndpointKind::Generic => {}
+            PendingEndpointKind::WorkspaceCreate { group } => {
+                let mut outcome = ClientShellInput::default();
+                if let (
+                    Some(group),
+                    Ok(crate::api::schema::ResponseResult::WorkspaceCreated { workspace, .. }),
+                ) = (group, &result)
+                {
+                    self.push_set_group(
+                        vec![workspace.workspace_id.clone()],
+                        Some(group),
+                        &mut outcome,
+                    );
+                }
+                return (result.is_err() || outcome.repaint, outcome.actions);
+            }
             PendingEndpointKind::PaneLinkResolve { .. } => unreachable!("handled above"),
             PendingEndpointKind::ProductAnnouncementDismiss { version, id } => {
                 return match result {

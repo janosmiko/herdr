@@ -328,6 +328,31 @@ fn foreign_workspace_preview_blocks_paste_into_hidden_copy_search() {
 }
 
 #[test]
+fn foreign_workspace_preview_blocks_group_actions() {
+    use crate::input::KeybindAction;
+
+    for action in [
+        KeybindAction::NewWorkspaceInGroup,
+        KeybindAction::ToggleWorkspaceGroup,
+        KeybindAction::MoveWorkspaceToGroup,
+    ] {
+        let (mut state, _) = state_with_remote();
+        state.compose(100, 28).unwrap();
+        enter_navigation(&mut state);
+        preview_key(&mut state, b"\x1b[B");
+        assert!(state.workspace_preview_action_blocked());
+        let mut outcome = ClientShellInput::default();
+        state.record_binding(crate::input::KeybindMatch::Action(action), &mut outcome);
+        assert!(outcome.actions.is_empty());
+        assert!(state.overlay.is_none());
+        assert!(state
+            .visible_endpoint_notice
+            .as_ref()
+            .is_some_and(|notice| notice.body.contains("press Enter")));
+    }
+}
+
+#[test]
 fn mouse_clicks_cancel_remote_workspace_navigation() {
     for pane in [false, true] {
         let (mut state, _) = state_with_remote();

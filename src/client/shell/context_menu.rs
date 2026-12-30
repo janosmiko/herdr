@@ -172,6 +172,48 @@ impl ClientShellState {
         }));
     }
 
+    pub(super) fn current_workspace_group(&self) -> Option<String> {
+        let workspace_id = self.workspace_action_id()?;
+        self.snapshot
+            .as_deref()?
+            .workspaces
+            .iter()
+            .find(|workspace| workspace.workspace_id == workspace_id)?
+            .group
+            .clone()
+    }
+
+    pub(super) fn toggle_current_workspace_group(&mut self, outcome: &mut ClientShellInput) {
+        outcome.repaint = true;
+        let Some(group) = self.current_workspace_group() else {
+            self.push_endpoint_notice(
+                ClientEndpointNoticeKind::Rejected,
+                "workspace_not_grouped",
+                "No group",
+                "This workspace is not in a group.",
+            );
+            return;
+        };
+        let endpoint_id = self.active_endpoint_id.clone();
+        self.toggle_collapsed_group(&endpoint_id, super::sidebar::group_collapse_key(&group));
+        self.persist_chrome_preferences(outcome);
+    }
+
+    pub(super) fn open_current_workspace_group_picker(&mut self) {
+        let Some(workspace_id) = self.workspace_action_id() else {
+            return;
+        };
+        let (x, y) = self
+            .hits
+            .workspaces
+            .iter()
+            .find(|hit| {
+                hit.endpoint_id == self.active_endpoint_id && hit.workspace_id == workspace_id
+            })
+            .map_or((0, 0), |hit| (hit.rect.x, hit.rect.y));
+        self.open_group_picker(workspace_id, x, y);
+    }
+
     /// Lists the other existing groups, or asks for a new name when there are none.
     fn open_group_picker(&mut self, workspace_id: String, x: u16, y: u16) {
         let workspace_ids = self.workspace_with_worktree_children(&workspace_id);

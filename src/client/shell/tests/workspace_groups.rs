@@ -513,3 +513,136 @@ fn worktree_tree_nests_inside_a_group_only_when_both_share_it() {
         ["[data]", "  ws_1", "ws_2", "ws_3"]
     );
 }
+
+fn press(state: &mut ClientShellState, action: crate::input::KeybindAction) -> ClientShellInput {
+    let mut outcome = ClientShellInput::default();
+    state.record_binding(crate::input::KeybindMatch::Action(action), &mut outcome);
+    outcome
+}
+
+fn create_request(
+    outcome: &ClientShellInput,
+) -> (String, crate::api::schema::WorkspaceCreateParams) {
+    match &outcome.actions[..] {
+        [ClientShellAction::Endpoint { request, .. }] => match &request.method {
+            crate::api::schema::Method::WorkspaceCreate(params) => {
+                (request.id.clone(), params.clone())
+            }
+            method => panic!("expected workspace.create, got {method:?}"),
+        },
+        actions => panic!("expected one request, got {actions:?}"),
+    }
+}
+
+fn workspace_created(workspace_id: &str) -> crate::api::schema::ResponseResult {
+    serde_json::from_value(serde_json::json!({
+        "type": "workspace_created",
+        "workspace": {
+            "workspace_id": workspace_id, "number": 3, "label": "new", "focused": true,
+            "pane_count": 1, "tab_count": 1, "active_tab_id": "tab_9", "agent_status": "unknown"
+        },
+        "tab": {
+            "tab_id": "tab_9", "workspace_id": workspace_id, "number": 1, "label": "1",
+            "focused": true, "pane_count": 1, "agent_status": "unknown"
+        },
+        "root_pane": {
+            "pane_id": "pane_9", "terminal_id": "term_9", "workspace_id": workspace_id,
+            "tab_id": "tab_9", "focused": true, "agent_status": "unknown", "revision": 0
+        }
+    }))
+    .expect("workspace created result")
+}
+
+#[test]
+fn new_workspace_in_group_joins_the_group_after_the_server_creates_it() {
+    use crate::input::KeybindAction::NewWorkspaceInGroup;
+
+    for prompt in [false, true] {
+        let mut state = grouped_state(grouped_snapshot(&[Some("data"), None]));
+        state.config.prompt_new_workspace_name = prompt;
+        let mut outcome = press(&mut state, NewWorkspaceInGroup);
+        if prompt {
+            assert!(outcome.actions.is_empty());
+            outcome = state.handle_input_bytes(b"\r");
+        }
+        let (request_id, params) = create_request(&outcome);
+        assert_eq!(params.source_workspace_id.as_deref(), Some("ws_1"));
+
+        let (_, actions) =
+            state.handle_endpoint_result("boot-1", &request_id, Ok(workspace_created("ws_9")));
+        let followup = ClientShellInput {
+            actions,
+            ..Default::default()
+        };
+        let request = set_group_request(&followup).expect("group request");
+        assert_eq!(request.workspace_ids, ids(&["ws_9"]));
+        assert_eq!(request.group.as_deref(), Some("data"));
+    }
+}
+
+#[test]
+fn new_workspace_in_group_sends_no_group_request_without_a_group_or_after_a_failure() {
+    use crate::input::KeybindAction::{NewWorkspace, NewWorkspaceInGroup};
+
+    for (group, action) in [(None, NewWorkspaceInGroup), (Some("data"), NewWorkspace)] {
+        let mut state = grouped_state(grouped_snapshot(&[group, Some("data")]));
+        let (request_id, _) = create_request(&press(&mut state, action));
+        let (_, actions) =
+            state.handle_endpoint_result("boot-1", &request_id, Ok(workspace_created("ws_9")));
+        assert!(actions.is_empty());
+    }
+
+    let mut state = grouped_state(grouped_snapshot(&[Some("data")]));
+    let (request_id, _) = create_request(&press(&mut state, NewWorkspaceInGroup));
+    let (repaint, actions) = state.handle_endpoint_result(
+        "boot-1",
+        &request_id,
+        Err(ClientShellEndpointError {
+            code: Some("workspace_create_failed".into()),
+            message: "no such directory".into(),
+        }),
+    );
+    assert!(repaint);
+    assert!(actions.is_empty());
+}
+
+#[test]
+fn toggle_group_key_folds_the_group_of_the_current_workspace() {
+    use crate::input::KeybindAction::ToggleWorkspaceGroup;
+
+    let key = sidebar::group_collapse_key("data");
+    let mut state = grouped_state(grouped_snapshot(&[Some("data"), Some("data"), None]));
+    assert!(press(&mut state, ToggleWorkspaceGroup).repaint);
+    assert!(state.group_is_collapsed(&ClientEndpointId::Local, &key));
+    press(&mut state, ToggleWorkspaceGroup);
+    assert!(!state.group_is_collapsed(&ClientEndpointId::Local, &key));
+
+    let mut state = grouped_state(grouped_snapshot(&[None, Some("data")]));
+    press(&mut state, ToggleWorkspaceGroup);
+    assert!(state.collapsed_groups.is_empty());
+    assert!(state.visible_endpoint_notice.is_some());
+}
+
+#[test]
+fn move_to_group_key_opens_the_picker_on_the_workspace_row() {
+    let mut state = grouped_state(grouped_snapshot(&[None, Some("data")]));
+    let row = row_rect(&state, "ws_1");
+    assert!(
+        press(
+            &mut state,
+            crate::input::KeybindAction::MoveWorkspaceToGroup
+        )
+        .repaint
+    );
+    assert!(matches!(
+        state.overlay,
+        Some(ClientShellOverlay::ContextMenu(ClientContextMenuOverlay {
+            target: ClientContextMenuTarget::GroupPicker { ref workspace_ids, ref groups },
+            x,
+            y,
+            ..
+        })) if workspace_ids == &ids(&["ws_1"])
+            && groups == &ids(&["data"])
+            && (x, y) == (row.x, row.y)
+    ));
+}

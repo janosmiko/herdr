@@ -19,6 +19,9 @@ pub(crate) enum KeybindMatch {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum KeybindAction {
     NewWorkspace,
+    NewWorkspaceInGroup,
+    ToggleWorkspaceGroup,
+    MoveWorkspaceToGroup,
     NewWorktree,
     OpenWorktree,
     RemoveWorktree,
@@ -100,6 +103,18 @@ pub(crate) fn resolve_non_indexed_action(
         (&keybinds.settings, KeybindAction::Settings),
         (&keybinds.workspace_picker, KeybindAction::WorkspacePicker),
         (&keybinds.new_workspace, KeybindAction::NewWorkspace),
+        (
+            &keybinds.new_workspace_in_group,
+            KeybindAction::NewWorkspaceInGroup,
+        ),
+        (
+            &keybinds.toggle_workspace_group,
+            KeybindAction::ToggleWorkspaceGroup,
+        ),
+        (
+            &keybinds.move_workspace_to_group,
+            KeybindAction::MoveWorkspaceToGroup,
+        ),
         (&keybinds.new_worktree, KeybindAction::NewWorktree),
         (&keybinds.open_worktree, KeybindAction::OpenWorktree),
         (&keybinds.remove_worktree, KeybindAction::RemoveWorktree),

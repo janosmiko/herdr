@@ -336,7 +336,7 @@ impl ClientShellState {
             })
     }
 
-    pub(super) fn open_new_workspace_overlay(&mut self) {
+    pub(super) fn open_new_workspace_overlay(&mut self, group: Option<String>) {
         let source_workspace_id = self.workspace_action_id();
         let cwd = self.snapshot.as_deref().and_then(|snapshot| {
             let workspace_id = source_workspace_id.as_deref()?;
@@ -358,6 +358,7 @@ impl ClientShellState {
                 source_workspace_id,
                 cwd,
                 suggested_name,
+                group,
             },
         }));
     }
@@ -941,21 +942,26 @@ impl ClientShellState {
             return;
         };
         let trimmed = rename.input.trim();
+        let mut kind = PendingEndpointKind::Generic;
         let method = match rename.target {
             ClientRenameTarget::NewWorkspace {
                 source_workspace_id,
                 cwd,
                 suggested_name,
-            } => Some(crate::api::schema::Method::WorkspaceCreate(
-                crate::api::schema::WorkspaceCreateParams {
-                    source_workspace_id,
-                    cwd,
-                    focus: true,
-                    label: (!trimmed.is_empty() && trimmed != suggested_name)
-                        .then(|| trimmed.to_owned()),
-                    env: Default::default(),
-                },
-            )),
+                group,
+            } => {
+                kind = PendingEndpointKind::WorkspaceCreate { group };
+                Some(crate::api::schema::Method::WorkspaceCreate(
+                    crate::api::schema::WorkspaceCreateParams {
+                        source_workspace_id,
+                        cwd,
+                        focus: true,
+                        label: (!trimmed.is_empty() && trimmed != suggested_name)
+                            .then(|| trimmed.to_owned()),
+                        env: Default::default(),
+                    },
+                ))
+            }
             ClientRenameTarget::Workspace { workspace_id } => (!trimmed.is_empty()).then(|| {
                 crate::api::schema::Method::WorkspaceRename(
                     crate::api::schema::WorkspaceRenameParams {
@@ -1025,7 +1031,7 @@ impl ClientShellState {
             }),
         };
         if let Some(method) = method {
-            self.push_endpoint_method(method, outcome);
+            self.push_endpoint_method_with_kind(method, kind, outcome);
         }
         outcome.repaint = true;
     }

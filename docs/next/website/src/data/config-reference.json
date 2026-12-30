@@ -506,6 +506,24 @@
           "description": "Create a new workspace."
         },
         {
+          "key": "keys.new_workspace_in_group",
+          "type": "keybinding",
+          "default": "unset",
+          "description": "Create a new workspace in the group of the selected workspace. Unset by default."
+        },
+        {
+          "key": "keys.toggle_workspace_group",
+          "type": "keybinding",
+          "default": "unset",
+          "description": "Collapse or expand the group of the selected workspace. Unset by default."
+        },
+        {
+          "key": "keys.move_workspace_to_group",
+          "type": "keybinding",
+          "default": "unset",
+          "description": "Move the selected workspace to another group. Unset by default."
+        },
+        {
           "key": "keys.new_worktree",
           "type": "keybinding",
           "default": "\"prefix+shift+g\"",

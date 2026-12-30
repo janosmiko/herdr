@@ -127,6 +127,18 @@ pub(crate) fn keybind_help_groups(
                 ),
                 entry(binding_label(&keybinds.goto), "session navigator"),
                 entry(binding_label(&keybinds.new_workspace), "new workspace"),
+                entry(
+                    binding_label(&keybinds.new_workspace_in_group),
+                    "new workspace in group",
+                ),
+                entry(
+                    binding_label(&keybinds.toggle_workspace_group),
+                    "collapse or expand group",
+                ),
+                entry(
+                    binding_label(&keybinds.move_workspace_to_group),
+                    "move workspace to group",
+                ),
                 entry(binding_label(&keybinds.new_worktree), "new worktree"),
                 entry(binding_label(&keybinds.open_worktree), "open worktree"),
                 entry(

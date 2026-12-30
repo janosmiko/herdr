@@ -343,6 +343,12 @@ pub struct KeysConfig {
     pub settings: BindingConfig,
     /// Create a new workspace. Default: "prefix+shift+n"
     pub new_workspace: BindingConfig,
+    /// Create a new workspace in the group of the selected workspace. Unset by default.
+    pub new_workspace_in_group: BindingConfig,
+    /// Collapse or expand the group of the selected workspace. Unset by default.
+    pub toggle_workspace_group: BindingConfig,
+    /// Move the selected workspace to another group. Unset by default.
+    pub move_workspace_to_group: BindingConfig,
     /// Create a Git worktree from the selected workspace. Default: "prefix+shift+g"
     pub new_worktree: BindingConfig,
     /// Open an existing Git worktree from the selected workspace. Unset by default.
@@ -480,6 +486,12 @@ pub(crate) struct KeysConfigOverlay {
     settings: Option<BindingConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     new_workspace: Option<BindingConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    new_workspace_in_group: Option<BindingConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    toggle_workspace_group: Option<BindingConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    move_workspace_to_group: Option<BindingConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     new_worktree: Option<BindingConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -647,6 +659,9 @@ impl<'de> Deserialize<'de> for KeysConfig {
         apply_field!(help);
         apply_field!(settings);
         apply_field!(new_workspace);
+        apply_field!(new_workspace_in_group);
+        apply_field!(toggle_workspace_group);
+        apply_field!(move_workspace_to_group);
         apply_field!(new_worktree);
         apply_field!(open_worktree);
         apply_field!(remove_worktree);
@@ -752,6 +767,9 @@ impl KeysConfig {
         copy_effective_action_field!(help, keybinds.help);
         copy_effective_action_field!(settings, keybinds.settings);
         copy_effective_action_field!(new_workspace, keybinds.new_workspace);
+        copy_effective_action_field!(new_workspace_in_group, keybinds.new_workspace_in_group);
+        copy_effective_action_field!(toggle_workspace_group, keybinds.toggle_workspace_group);
+        copy_effective_action_field!(move_workspace_to_group, keybinds.move_workspace_to_group);
         copy_effective_action_field!(new_worktree, keybinds.new_worktree);
         copy_effective_action_field!(open_worktree, keybinds.open_worktree);
         copy_effective_action_field!(remove_worktree, keybinds.remove_worktree);
@@ -1125,6 +1143,9 @@ impl Default for KeysConfig {
             settings: BindingConfig::one("prefix+s"),
             new_workspace: BindingConfig::one("prefix+shift+n"),
             new_worktree: BindingConfig::one("prefix+shift+g"),
+            new_workspace_in_group: BindingConfig::empty(),
+            toggle_workspace_group: BindingConfig::empty(),
+            move_workspace_to_group: BindingConfig::empty(),
             open_worktree: BindingConfig::empty(),
             remove_worktree: BindingConfig::empty(),
             rename_workspace: BindingConfig::one("prefix+shift+w"),

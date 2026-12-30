@@ -355,6 +355,9 @@ pub struct Keybinds {
     pub settings: ActionKeybinds,
     pub new_workspace: ActionKeybinds,
     pub new_worktree: ActionKeybinds,
+    pub new_workspace_in_group: ActionKeybinds,
+    pub toggle_workspace_group: ActionKeybinds,
+    pub move_workspace_to_group: ActionKeybinds,
     pub open_worktree: ActionKeybinds,
     pub remove_worktree: ActionKeybinds,
     pub rename_workspace: ActionKeybinds,
@@ -538,6 +541,9 @@ impl Config {
             settings: empty_action!(),
             new_workspace: empty_action!(),
             new_worktree: empty_action!(),
+            new_workspace_in_group: empty_action!(),
+            toggle_workspace_group: empty_action!(),
+            move_workspace_to_group: empty_action!(),
             open_worktree: empty_action!(),
             remove_worktree: empty_action!(),
             rename_workspace: empty_action!(),
@@ -667,6 +673,21 @@ impl Config {
             apply_action!(keybinds.settings, settings, source);
             apply_action!(keybinds.new_workspace, new_workspace, source);
             apply_action!(keybinds.new_worktree, new_worktree, source);
+            apply_action!(
+                keybinds.new_workspace_in_group,
+                new_workspace_in_group,
+                source
+            );
+            apply_action!(
+                keybinds.toggle_workspace_group,
+                toggle_workspace_group,
+                source
+            );
+            apply_action!(
+                keybinds.move_workspace_to_group,
+                move_workspace_to_group,
+                source
+            );
             apply_action!(keybinds.open_worktree, open_worktree, source);
             apply_action!(keybinds.remove_worktree, remove_worktree, source);
             apply_action!(keybinds.rename_workspace, rename_workspace, source);
@@ -1692,6 +1713,38 @@ next_tab = "prefix+n"
         let kb = Config::default().keybinds();
         assert!(kb.open_worktree.bindings.is_empty());
         assert!(kb.remove_worktree.bindings.is_empty());
+    }
+
+    #[test]
+    fn workspace_group_keybinds_are_unset_by_default_and_configurable() {
+        let kb = Config::default().keybinds();
+        assert!(kb.new_workspace_in_group.bindings.is_empty());
+        assert!(kb.toggle_workspace_group.bindings.is_empty());
+        assert!(kb.move_workspace_to_group.bindings.is_empty());
+
+        let config: Config = toml::from_str(
+            r#"
+[keys]
+new_workspace_in_group = "prefix+shift+a"
+toggle_workspace_group = "prefix+shift+f"
+move_workspace_to_group = "prefix+shift+u"
+"#,
+        )
+        .unwrap();
+        let kb = config.keybinds();
+        for (bindings, key) in [
+            (&kb.new_workspace_in_group, 'a'),
+            (&kb.toggle_workspace_group, 'f'),
+            (&kb.move_workspace_to_group, 'u'),
+        ] {
+            assert_eq!(
+                binding_triggers(bindings),
+                vec![BindingTrigger::Prefix((
+                    KeyCode::Char(key),
+                    KeyModifiers::SHIFT
+                ))]
+            );
+        }
     }
 
     #[test]
