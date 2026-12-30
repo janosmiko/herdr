@@ -172,15 +172,40 @@ impl ClientShellState {
         }));
     }
 
-    pub(super) fn current_workspace_group(&self) -> Option<String> {
+    fn current_workspace(&self) -> Option<&ClientShellWorkspace> {
         let workspace_id = self.workspace_action_id()?;
         self.snapshot
             .as_deref()?
             .workspaces
             .iter()
-            .find(|workspace| workspace.workspace_id == workspace_id)?
-            .group
-            .clone()
+            .find(|workspace| workspace.workspace_id == workspace_id)
+    }
+
+    fn current_workspace_group(&self) -> Option<String> {
+        self.current_workspace()?.group.clone()
+    }
+
+    /// Group for a workspace created next to the current one. An ungrouped workspace
+    /// joins too, in a group with its own name.
+    pub(super) fn new_workspace_group(
+        &self,
+    ) -> Option<crate::api::schema::WorkspaceSetGroupParams> {
+        let workspace = self.current_workspace()?;
+        let (workspace_ids, group) = match &workspace.group {
+            Some(group) => (Vec::new(), group.clone()),
+            None => (
+                self.workspace_with_worktree_children(&workspace.workspace_id),
+                workspace
+                    .label
+                    .chars()
+                    .take(crate::workspace::MAX_GROUP_CHARS)
+                    .collect(),
+            ),
+        };
+        Some(crate::api::schema::WorkspaceSetGroupParams {
+            workspace_ids,
+            group: Some(group),
+        })
     }
 
     pub(super) fn toggle_current_workspace_group(&mut self, outcome: &mut ClientShellInput) {

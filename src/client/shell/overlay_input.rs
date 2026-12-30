@@ -336,7 +336,10 @@ impl ClientShellState {
             })
     }
 
-    pub(super) fn open_new_workspace_overlay(&mut self, group: Option<String>) {
+    pub(super) fn open_new_workspace_overlay(
+        &mut self,
+        group: Option<crate::api::schema::WorkspaceSetGroupParams>,
+    ) {
         let source_workspace_id = self.workspace_action_id();
         let cwd = self.snapshot.as_deref().and_then(|snapshot| {
             let workspace_id = source_workspace_id.as_deref()?;

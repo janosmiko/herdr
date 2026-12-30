@@ -343,7 +343,7 @@ pub struct KeysConfig {
     pub settings: BindingConfig,
     /// Create a new workspace. Default: "prefix+shift+n"
     pub new_workspace: BindingConfig,
-    /// Create a new workspace in the group of the selected workspace. Unset by default.
+    /// Create a new workspace in the group of the selected workspace, or start a group with both. Unset by default.
     pub new_workspace_in_group: BindingConfig,
     /// Collapse or expand the group of the selected workspace. Unset by default.
     pub toggle_workspace_group: BindingConfig,

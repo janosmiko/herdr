@@ -324,7 +324,7 @@ pub(super) enum ClientRenameTarget {
         source_workspace_id: Option<String>,
         cwd: Option<String>,
         suggested_name: String,
-        group: Option<String>,
+        group: Option<crate::api::schema::WorkspaceSetGroupParams>,
     },
     Workspace {
         workspace_id: String,
@@ -673,8 +673,8 @@ impl ClientShellOverlay {
 pub(super) enum PendingEndpointKind {
     Generic,
     WorkspaceCreate {
-        /// Set after creation, because `workspace.create` has no group parameter.
-        group: Option<String>,
+        /// Sent after creation, because `workspace.create` has no group parameter.
+        group: Option<crate::api::schema::WorkspaceSetGroupParams>,
     },
     ProductAnnouncementDismiss {
         version: String,

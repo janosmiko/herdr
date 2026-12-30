@@ -98,7 +98,7 @@ impl ClientShellState {
                         | crate::input::KeybindAction::NewWorkspaceInGroup
                 ) {
                     let group = (action == crate::input::KeybindAction::NewWorkspaceInGroup)
-                        .then(|| self.current_workspace_group())
+                        .then(|| self.new_workspace_group())
                         .flatten();
                     if self.config.prompt_new_workspace_name {
                         self.open_new_workspace_overlay(group);
@@ -591,15 +591,12 @@ impl ClientShellState {
             PendingEndpointKind::WorkspaceCreate { group } => {
                 let mut outcome = ClientShellInput::default();
                 if let (
-                    Some(group),
+                    Some(mut group),
                     Ok(crate::api::schema::ResponseResult::WorkspaceCreated { workspace, .. }),
                 ) = (group, &result)
                 {
-                    self.push_set_group(
-                        vec![workspace.workspace_id.clone()],
-                        Some(group),
-                        &mut outcome,
-                    );
+                    group.workspace_ids.push(workspace.workspace_id.clone());
+                    self.push_set_group(group.workspace_ids, group.group, &mut outcome);
                 }
                 return (result.is_err() || outcome.repaint, outcome.actions);
             }

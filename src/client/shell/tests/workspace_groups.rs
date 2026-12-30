@@ -581,16 +581,37 @@ fn new_workspace_in_group_joins_the_group_after_the_server_creates_it() {
 }
 
 #[test]
-fn new_workspace_in_group_sends_no_group_request_without_a_group_or_after_a_failure() {
-    use crate::input::KeybindAction::{NewWorkspace, NewWorkspaceInGroup};
-
-    for (group, action) in [(None, NewWorkspaceInGroup), (Some("data"), NewWorkspace)] {
-        let mut state = grouped_state(grouped_snapshot(&[group, Some("data")]));
-        let (request_id, _) = create_request(&press(&mut state, action));
+fn new_workspace_in_group_starts_a_group_named_after_an_ungrouped_workspace() {
+    let long = "x".repeat(70);
+    for (label, name) in [("space-1", "space-1"), (long.as_str(), &long[..64])] {
+        let mut snapshot = grouped_snapshot(&[None, Some("data")]);
+        snapshot.workspaces[0].label = label.to_owned();
+        let mut state = grouped_state(snapshot);
+        let (request_id, _) = create_request(&press(
+            &mut state,
+            crate::input::KeybindAction::NewWorkspaceInGroup,
+        ));
         let (_, actions) =
             state.handle_endpoint_result("boot-1", &request_id, Ok(workspace_created("ws_9")));
-        assert!(actions.is_empty());
+        let followup = ClientShellInput {
+            actions,
+            ..Default::default()
+        };
+        let request = set_group_request(&followup).expect("group request");
+        assert_eq!(request.workspace_ids, ids(&["ws_1", "ws_9"]));
+        assert_eq!(request.group.as_deref(), Some(name));
     }
+}
+
+#[test]
+fn new_workspace_sends_no_group_request_for_the_plain_action_or_after_a_failure() {
+    use crate::input::KeybindAction::{NewWorkspace, NewWorkspaceInGroup};
+
+    let mut state = grouped_state(grouped_snapshot(&[Some("data"), Some("data")]));
+    let (request_id, _) = create_request(&press(&mut state, NewWorkspace));
+    let (_, actions) =
+        state.handle_endpoint_result("boot-1", &request_id, Ok(workspace_created("ws_9")));
+    assert!(actions.is_empty());
 
     let mut state = grouped_state(grouped_snapshot(&[Some("data")]));
     let (request_id, _) = create_request(&press(&mut state, NewWorkspaceInGroup));

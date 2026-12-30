@@ -243,7 +243,7 @@ impl App {
         id: String,
         params: WorkspaceSetGroupParams,
     ) -> String {
-        const MAX_GROUP_CHARS: usize = 64;
+        use crate::workspace::MAX_GROUP_CHARS;
 
         if params.workspace_ids.is_empty() {
             return encode_error(

@@ -509,7 +509,7 @@
           "key": "keys.new_workspace_in_group",
           "type": "keybinding",
           "default": "unset",
-          "description": "Create a new workspace in the group of the selected workspace. Unset by default."
+          "description": "Create a new workspace in the group of the selected workspace, or start a group with both. Unset by default."
         },
         {
           "key": "keys.toggle_workspace_group",
