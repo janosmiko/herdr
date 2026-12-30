@@ -1269,6 +1269,12 @@ impl App {
             }
         };
 
+        // Not at the removal above: a failed move puts the source workspace back in its group.
+        if closed_workspace_id.is_some() {
+            self.state
+                .disband_single_member_groups(recovery_context.previous_group);
+        }
+
         if focus || self.state.active.is_none() {
             self.state
                 .switch_workspace_tab(target_ws_idx, target_tab_idx);
@@ -3610,6 +3616,45 @@ mod tests {
             &app.state.workspaces[0].tabs[0].render_dirty,
             &app.render_dirty
         ));
+    }
+
+    #[test]
+    fn api_pane_move_disbands_the_source_group_when_one_member_remains() {
+        let mut app = app_with_linked_worktree();
+        app.state.workspaces.push(Workspace::test_new("survivor"));
+        for workspace in &mut app.state.workspaces {
+            workspace.group = None;
+        }
+        app.state.workspaces[0].group = Some("data".into());
+        let survivor = app.state.workspaces.len() - 1;
+        app.state.workspaces[survivor].group = Some("data".into());
+        let survivor_id = app.state.workspaces[survivor].id.clone();
+        let source = app.state.workspaces[0].tabs[0].root_pane;
+        seed_terminal_states(&mut app);
+        let pane_id = app.public_pane_id(0, source).unwrap();
+
+        app.handle_pane_move(
+            "req".into(),
+            PaneMoveParams {
+                pane_id,
+                destination: PaneMoveDestination::NewWorkspace {
+                    label: None,
+                    tab_label: None,
+                },
+                focus: true,
+            },
+        );
+
+        assert!(app
+            .state
+            .workspaces
+            .iter()
+            .any(|workspace| workspace.id == survivor_id));
+        assert!(app
+            .state
+            .workspaces
+            .iter()
+            .all(|workspace| workspace.group.is_none()));
     }
 
     #[test]

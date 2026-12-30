@@ -115,7 +115,7 @@ Raw socket method names use dot notation:
 
 `workspace.move_block` atomically moves the ordered `workspace_ids` before `before_workspace_id`; omit the anchor to move the block to the end. The ids must be unique and the anchor cannot be part of the block. The response contains the authoritative ordered workspace list.
 
-`workspace.set_group` puts `workspace_ids` in the sidebar group named `group`. Omit `group` to remove them from their group.
+`workspace.set_group` puts `workspace_ids` in the sidebar group named `group`. Omit `group` to remove them from their group. When a close or a removal leaves one workspace in a group, Herdr disbands that group.
 
 `session.snapshot` returns a one-time bootstrap snapshot for clients that keep
 their own local runtime cache. The response includes version/protocol metadata,

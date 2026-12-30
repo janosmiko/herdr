@@ -595,6 +595,17 @@ impl ClientShellState {
                     Ok(crate::api::schema::ResponseResult::WorkspaceCreated { workspace, .. }),
                 ) = (group, &result)
                 {
+                    // A disbanded group with this name can leave its fold behind.
+                    if !group.workspace_ids.is_empty() {
+                        if let Some(name) = group.group.as_deref() {
+                            let endpoint_id = self.active_endpoint_id.clone();
+                            let key = super::sidebar::group_collapse_key(name);
+                            if self.group_is_collapsed(&endpoint_id, &key) {
+                                self.toggle_collapsed_group(&endpoint_id, key);
+                                self.persist_chrome_preferences(&mut outcome);
+                            }
+                        }
+                    }
                     group.workspace_ids.push(workspace.workspace_id.clone());
                     self.push_set_group(group.workspace_ids, group.group, &mut outcome);
                 }

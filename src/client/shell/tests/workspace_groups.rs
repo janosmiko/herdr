@@ -604,6 +604,19 @@ fn new_workspace_in_group_starts_a_group_named_after_an_ungrouped_workspace() {
 }
 
 #[test]
+fn starting_a_group_forgets_the_fold_of_a_disbanded_group_with_that_name() {
+    let key = sidebar::group_collapse_key("space-1");
+    let mut state = grouped_state(grouped_snapshot(&[None, None]));
+    state.collapsed_groups.insert(key.clone());
+    let (request_id, _) = create_request(&press(
+        &mut state,
+        crate::input::KeybindAction::NewWorkspaceInGroup,
+    ));
+    state.handle_endpoint_result("boot-1", &request_id, Ok(workspace_created("ws_9")));
+    assert!(!state.group_is_collapsed(&ClientEndpointId::Local, &key));
+}
+
+#[test]
 fn new_workspace_sends_no_group_request_for_the_plain_action_or_after_a_failure() {
     use crate::input::KeybindAction::{NewWorkspace, NewWorkspaceInGroup};
 

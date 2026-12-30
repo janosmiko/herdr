@@ -504,6 +504,25 @@ impl AppState {
         true
     }
 
+    /// Pass only groups that lost a member: `workspace.set_group` can start a group with one.
+    pub(crate) fn disband_single_member_groups(
+        &mut self,
+        groups: impl IntoIterator<Item = String>,
+    ) -> Vec<String> {
+        let mut disbanded = Vec::new();
+        for group in groups {
+            let mut members = self
+                .workspaces
+                .iter_mut()
+                .filter(|workspace| workspace.group.as_ref() == Some(&group));
+            if let (Some(last), None) = (members.next(), members.next()) {
+                last.group = None;
+                disbanded.push(last.id.clone());
+            }
+        }
+        disbanded
+    }
+
     /// Puts workspaces in `group`, or removes them from their group with `None`.
     /// Joining a group that has other members moves them after its last member.
     /// Returns the ids whose group changed and whether the order changed.
@@ -535,12 +554,15 @@ impl AppState {
         });
 
         let mut changed = Vec::new();
+        let mut left_groups = Vec::new();
         for workspace in &mut self.workspaces {
             if ids.contains(workspace.id.as_str()) && workspace.group.as_deref() != group {
+                left_groups.extend(workspace.group.take());
                 workspace.group = group.map(str::to_owned);
                 changed.push(workspace.id.clone());
             }
         }
+        changed.extend(self.disband_single_member_groups(left_groups));
         if !changed.is_empty() {
             self.mark_session_dirty();
         }
@@ -733,9 +755,11 @@ impl AppState {
             .and_then(|idx| self.workspaces.get(idx))
             .map(|ws| ws.id.clone());
         self.remove_plugin_pane_records(pane_ids);
+        let mut left_groups = Vec::new();
         for idx in close_indices.iter().rev() {
-            self.workspaces.remove(*idx);
+            left_groups.extend(self.workspaces.remove(*idx).group);
         }
+        self.disband_single_member_groups(left_groups);
         self.remove_unattached_terminal_ids(terminal_ids);
         if self.workspaces.is_empty() {
             self.active = None;
@@ -2152,7 +2176,8 @@ impl AppState {
                 .and_then(|idx| self.workspaces.get(idx))
                 .map(|ws| ws.id.clone());
             let selected_workspace_id = self.workspaces.get(self.selected).map(|ws| ws.id.clone());
-            self.workspaces.remove(ws_idx);
+            let left_group = self.workspaces.remove(ws_idx).group;
+            self.disband_single_member_groups(left_group);
             self.remove_unattached_terminal_ids(workspace_terminal_ids);
             if self.workspaces.is_empty() {
                 self.active = None;
@@ -3035,6 +3060,87 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["a", "b", "c"]
         );
+    }
+
+    fn app_with_groups(groups: &[Option<&str>]) -> AppState {
+        let names = ["a", "b", "c", "d", "e"];
+        let mut state = app_with_workspaces(&names[..groups.len()]);
+        for (workspace, group) in state.workspaces.iter_mut().zip(groups) {
+            workspace.group = group.map(str::to_owned);
+        }
+        state
+    }
+
+    #[test]
+    fn closing_workspaces_disbands_a_group_only_when_one_member_remains() {
+        let mut state = app_with_groups(&[
+            Some("data"),
+            Some("data"),
+            Some("data"),
+            Some("ops"),
+            Some("ops"),
+        ]);
+
+        state.close_workspaces(vec![0]);
+        assert_eq!(
+            names_and_groups(&state),
+            [
+                group_entry("b", Some("data")),
+                group_entry("c", Some("data")),
+                group_entry("d", Some("ops")),
+                group_entry("e", Some("ops")),
+            ]
+        );
+
+        state.close_workspaces(vec![0]);
+        assert_eq!(
+            names_and_groups(&state),
+            [
+                group_entry("c", None),
+                group_entry("d", Some("ops")),
+                group_entry("e", Some("ops")),
+            ]
+        );
+    }
+
+    #[test]
+    fn closing_an_unrelated_workspace_keeps_a_group_that_started_with_one_member() {
+        let mut state = app_with_groups(&[Some("data"), None]);
+        state.close_workspaces(vec![1]);
+        assert_eq!(names_and_groups(&state), [group_entry("a", Some("data"))]);
+    }
+
+    #[test]
+    fn exit_of_the_last_pane_disbands_a_group_with_one_member_left() {
+        let mut state = app_with_groups(&[Some("data"), Some("data")]);
+        let pane_id = state.workspaces[0].tabs[0].root_pane;
+        state.handle_pane_died(pane_id);
+        assert_eq!(names_and_groups(&state), [group_entry("b", None)]);
+    }
+
+    #[test]
+    fn leaving_a_group_disbands_it_when_one_member_remains() {
+        for target in [None, Some("ops")] {
+            let mut state = app_with_groups(&[Some("data"), Some("data"), Some("data")]);
+            let ids = state
+                .workspaces
+                .iter()
+                .map(|workspace| workspace.id.clone())
+                .collect::<Vec<_>>();
+
+            let (changed, _) = state.set_workspace_group(&ids[0..1], target);
+            assert_eq!(changed, ids[0..1]);
+            assert_eq!(state.workspaces[2].group.as_deref(), Some("data"));
+
+            let (changed, _) = state.set_workspace_group(&ids[1..2], target);
+            assert_eq!(changed, ids[1..3], "the survivor is reported as changed");
+            let survivor = state
+                .workspaces
+                .iter()
+                .find(|workspace| workspace.id == ids[2])
+                .expect("survivor");
+            assert_eq!(survivor.group, None);
+        }
     }
 
     #[test]
