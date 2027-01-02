@@ -28,6 +28,8 @@ impl ClientShellState {
                             | crate::input::KeybindAction::NewWorkspaceInGroup
                             | crate::input::KeybindAction::ToggleWorkspaceGroup
                             | crate::input::KeybindAction::MoveWorkspaceToGroup
+                            | crate::input::KeybindAction::MoveWorkspacePrevious
+                            | crate::input::KeybindAction::MoveWorkspaceNext
                     )
                 {
                     self.receive_endpoint_unavailable(
@@ -1005,6 +1007,16 @@ impl ClientShellState {
                 self.reveal_workspace(&workspace_id);
                 Some(Method::WorkspaceFocus(WorkspaceTarget { workspace_id }))
             }
+            KeybindAction::MoveWorkspacePrevious | KeybindAction::MoveWorkspaceNext => Some(
+                Method::WorkspaceMoveBlock(crate::api::schema::WorkspaceMoveBlockParams {
+                    workspace_ids: moved_workspace_order(
+                        snapshot,
+                        &focused_workspace,
+                        action == KeybindAction::MoveWorkspaceNext,
+                    )?,
+                    before_workspace_id: None,
+                }),
+            ),
             KeybindAction::SwitchTab(index) => {
                 let tabs = snapshot
                     .tabs
@@ -1159,4 +1171,94 @@ impl ClientShellState {
             _ => None,
         }
     }
+}
+
+/// Workspace ids after the focused workspace moves one step in sidebar order.
+///
+/// An ungrouped workspace steps over whole groups, a grouped one stays in its group,
+/// and a repo moves with its worktrees. `None` when there is nothing to step over.
+fn moved_workspace_order(
+    snapshot: &ClientShellSnapshot,
+    focused: &str,
+    forward: bool,
+) -> Option<Vec<String>> {
+    let is_focused = |index: &usize| snapshot.workspaces[*index].workspace_id == focused;
+    let in_group = snapshot
+        .workspaces
+        .iter()
+        .find(|workspace| workspace.workspace_id == focused)?
+        .group
+        .is_some();
+    let tree = |index: usize| {
+        let workspace = &snapshot.workspaces[index];
+        let key = workspace.worktree.as_ref().map(|worktree| &worktree.key);
+        (&workspace.group, key)
+    };
+
+    let mut blocks = Vec::<Vec<usize>>::new();
+    let mut members = Vec::<Vec<usize>>::new();
+    for row in render::sidebar_rows(snapshot, &HashSet::new()) {
+        match row {
+            SidebarRow::Group(header) => blocks.push(header.members),
+            SidebarRow::Workspace(entry) => {
+                let target = if entry.grouped {
+                    &mut members
+                } else {
+                    &mut blocks
+                };
+                // The sidebar draws every parent of a repo above the worktrees, so all of them join.
+                let mut block = if entry.indented {
+                    let start = target
+                        .iter()
+                        .rposition(|block| tree(block[0]) != tree(entry.index))
+                        .map_or(0, |before| before + 1);
+                    target.split_off(start).concat()
+                } else {
+                    Vec::new()
+                };
+                block.push(entry.index);
+                target.push(block);
+            }
+        }
+    }
+
+    if in_group {
+        let group = blocks
+            .iter_mut()
+            .find(|block| block.iter().any(is_focused))?;
+        members.retain(|member| group.contains(&member[0]));
+        step_block(&mut members, is_focused, forward)?;
+        *group = members.concat();
+    } else {
+        step_block(&mut blocks, is_focused, forward)?;
+    }
+    Some(
+        blocks
+            .concat()
+            .into_iter()
+            .map(|index| snapshot.workspaces[index].workspace_id.clone())
+            .collect(),
+    )
+}
+
+fn step_block(
+    blocks: &mut Vec<Vec<usize>>,
+    is_focused: impl Fn(&usize) -> bool,
+    forward: bool,
+) -> Option<()> {
+    let len = blocks.len();
+    if len < 2 {
+        return None;
+    }
+    let source = blocks
+        .iter()
+        .position(|block| block.iter().any(&is_focused))?;
+    let block = blocks.remove(source);
+    let target = if forward {
+        source + 1
+    } else {
+        source + len - 1
+    } % len;
+    blocks.insert(target, block);
+    Some(())
 }

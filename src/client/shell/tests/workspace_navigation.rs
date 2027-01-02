@@ -335,6 +335,8 @@ fn foreign_workspace_preview_blocks_group_actions() {
         KeybindAction::NewWorkspaceInGroup,
         KeybindAction::ToggleWorkspaceGroup,
         KeybindAction::MoveWorkspaceToGroup,
+        KeybindAction::MoveWorkspacePrevious,
+        KeybindAction::MoveWorkspaceNext,
     ] {
         let (mut state, _) = state_with_remote();
         state.compose(100, 28).unwrap();

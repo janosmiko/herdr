@@ -712,6 +712,143 @@ fn toggle_group_key_folds_the_group_of_the_current_workspace() {
     assert!(state.visible_endpoint_notice.is_some());
 }
 
+/// Workspace order that a move key requests while `focused` has the focus.
+fn moved_order(
+    mut snapshot: ClientShellSnapshot,
+    focused: &str,
+    action: crate::input::KeybindAction,
+) -> Option<Vec<String>> {
+    for workspace in &mut snapshot.workspaces {
+        workspace.focused = workspace.workspace_id == focused;
+    }
+    snapshot.focused_workspace_id = Some(focused.to_owned());
+    let outcome = press(&mut grouped_state(snapshot), action);
+    outcome.actions.iter().find_map(|action| match action {
+        ClientShellAction::Endpoint { request, .. } => match &request.method {
+            crate::api::schema::Method::WorkspaceMoveBlock(params) => {
+                assert_eq!(params.before_workspace_id, None);
+                Some(params.workspace_ids.clone())
+            }
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+#[test]
+fn move_workspace_keys_step_over_groups_and_wrap() {
+    use crate::input::KeybindAction::{MoveWorkspaceNext, MoveWorkspacePrevious};
+
+    let snapshot = grouped_snapshot(&[None, Some("data"), Some("data"), None]);
+    for (focused, action, expected) in [
+        ("ws_1", MoveWorkspaceNext, ["ws_2", "ws_3", "ws_1", "ws_4"]),
+        (
+            "ws_4",
+            MoveWorkspacePrevious,
+            ["ws_1", "ws_4", "ws_2", "ws_3"],
+        ),
+        (
+            "ws_1",
+            MoveWorkspacePrevious,
+            ["ws_2", "ws_3", "ws_4", "ws_1"],
+        ),
+        ("ws_4", MoveWorkspaceNext, ["ws_4", "ws_1", "ws_2", "ws_3"]),
+    ] {
+        assert_eq!(
+            moved_order(snapshot.clone(), focused, action),
+            Some(ids(&expected)),
+            "{focused} {action:?}"
+        );
+    }
+    assert_eq!(
+        moved_order(grouped_snapshot(&[None]), "ws_1", MoveWorkspaceNext),
+        None
+    );
+}
+
+#[test]
+fn move_workspace_keys_keep_a_grouped_workspace_in_its_group() {
+    use crate::input::KeybindAction::{MoveWorkspaceNext, MoveWorkspacePrevious};
+
+    let snapshot = grouped_snapshot(&[None, Some("data"), None, Some("data"), Some("data")]);
+    for (focused, action, expected) in [
+        (
+            "ws_2",
+            MoveWorkspaceNext,
+            ["ws_1", "ws_4", "ws_2", "ws_5", "ws_3"],
+        ),
+        (
+            "ws_2",
+            MoveWorkspacePrevious,
+            ["ws_1", "ws_4", "ws_5", "ws_2", "ws_3"],
+        ),
+    ] {
+        assert_eq!(
+            moved_order(snapshot.clone(), focused, action),
+            Some(ids(&expected)),
+            "{focused} {action:?}"
+        );
+    }
+    assert_eq!(
+        moved_order(
+            grouped_snapshot(&[None, Some("data")]),
+            "ws_2",
+            MoveWorkspaceNext
+        ),
+        None
+    );
+}
+
+#[test]
+fn move_workspace_keys_move_a_repo_with_its_worktrees() {
+    use crate::input::KeybindAction::{MoveWorkspaceNext, MoveWorkspacePrevious};
+
+    let mut snapshot = grouped_snapshot(&[None, None, None]);
+    for (index, is_linked_worktree) in [(0, false), (1, true)] {
+        snapshot.workspaces[index].worktree = Some(ClientShellWorktree {
+            key: "repo".into(),
+            label: "repo".into(),
+            is_linked_worktree,
+        });
+    }
+    for (focused, action) in [
+        ("ws_1", MoveWorkspaceNext),
+        ("ws_2", MoveWorkspaceNext),
+        ("ws_3", MoveWorkspacePrevious),
+    ] {
+        assert_eq!(
+            moved_order(snapshot.clone(), focused, action),
+            Some(ids(&["ws_3", "ws_1", "ws_2"])),
+            "{focused} {action:?}"
+        );
+    }
+}
+
+#[test]
+fn move_workspace_keys_keep_two_parents_of_a_repo_with_their_worktrees() {
+    use crate::input::KeybindAction::{MoveWorkspaceNext, MoveWorkspacePrevious};
+
+    let mut snapshot = grouped_snapshot(&[None, None, None, None]);
+    for (index, is_linked_worktree) in [(0, false), (1, false), (2, true)] {
+        snapshot.workspaces[index].worktree = Some(ClientShellWorktree {
+            key: "repo".into(),
+            label: "repo".into(),
+            is_linked_worktree,
+        });
+    }
+    for (focused, action) in [
+        ("ws_1", MoveWorkspacePrevious),
+        ("ws_2", MoveWorkspaceNext),
+        ("ws_3", MoveWorkspaceNext),
+    ] {
+        assert_eq!(
+            moved_order(snapshot.clone(), focused, action),
+            Some(ids(&["ws_4", "ws_1", "ws_2", "ws_3"])),
+            "{focused} {action:?}"
+        );
+    }
+}
+
 #[test]
 fn move_to_group_key_opens_the_picker_on_the_workspace_row() {
     let mut state = grouped_state(grouped_snapshot(&[None, Some("data")]));

@@ -632,6 +632,18 @@
           "description": "Select the next workspace. Unset by default."
         },
         {
+          "key": "keys.move_workspace_previous",
+          "type": "keybinding",
+          "default": "unset",
+          "description": "Move the selected workspace up, inside its group if it has one. Unset by default."
+        },
+        {
+          "key": "keys.move_workspace_next",
+          "type": "keybinding",
+          "default": "unset",
+          "description": "Move the selected workspace down, inside its group if it has one. Unset by default."
+        },
+        {
           "key": "keys.previous_agent",
           "type": "keybinding",
           "default": "unset",
